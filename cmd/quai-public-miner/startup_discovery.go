@@ -82,7 +82,7 @@ func startProposal(ctx context.Context, p *publicPeers, w *core.PublicMiningWind
 	return knot, nil
 }
 
-func discoverAnchor(parent context.Context, dir string) error {
+func discoverAnchor(parent context.Context, dir string, configs ...peerStartupConfig) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return errors.New("discovery output directory must exist and be private")
@@ -91,13 +91,17 @@ func discoverAnchor(parent context.Context, dir string) error {
 	if err != nil || len(entries) != 0 {
 		return errors.New("discovery output directory must be empty")
 	}
-	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
-	defer cancel()
-	p, err := openPublicPeers(ctx)
+	cfg := peerStartupConfig{}
+	if len(configs) > 0 {
+		cfg = configs[0]
+	}
+	p, err := openPublicPeers(parent, cfg)
 	if err != nil {
 		return err
 	}
 	defer p.close()
+	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
+	defer cancel()
 
 	w := core.NewPublicMiningWindow()
 	defer w.Close()

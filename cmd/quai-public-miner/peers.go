@@ -81,6 +81,8 @@ func stockRead(ctx context.Context, h host.Host, id peer.ID, loc common.Location
 }
 
 type publicPeers struct {
+	cacheStop context.CancelFunc
+	cacheDone chan struct{}
 	// The bootstrap and frontier follower own requests serially. Template
 	// subscriptions do not use this request path.
 	lastRequestStart        time.Time
@@ -96,6 +98,10 @@ type publicPeers struct {
 }
 
 func (p *publicPeers) close() {
+	if p.cacheStop != nil {
+		p.cacheStop()
+		<-p.cacheDone
+	}
 	if p.templates != nil {
 		p.templates.Cancel()
 	}
@@ -106,49 +112,41 @@ func (p *publicPeers) close() {
 	_ = p.host.Close()
 }
 
-func openPublicPeers(ctx context.Context, options ...libp2p.Option) (*publicPeers, error) {
+func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp2p.Option) (*publicPeers, error) {
 	h, err := libp2p.New(append([]libp2p.Option{libp2p.NoListenAddrs, libp2p.UserAgent("quai-public-miner/0")}, options...)...)
 	if err != nil {
 		return nil, err
 	}
-	var seeds []peer.AddrInfo
-	for _, text := range common.BootstrapPeers[params.ColosseumName] {
-		addr, err := ma.NewMultiaddr(text)
-		if err != nil {
-			h.Close()
-			return nil, err
-		}
-		pi, err := peer.AddrInfoFromP2pAddr(addr)
-		if err != nil {
-			h.Close()
-			return nil, err
-		}
-		seeds = append(seeds, *pi)
+	seeds, err := bootstrapCandidates(cfg, time.Now())
+	if err != nil {
+		h.Close()
+		return nil, err
 	}
+	log.Printf("public discovery sources: released=%d configured=%d retained=%d candidates=%d", len(common.BootstrapPeers[params.ColosseumName]), len(cfg.bootstrap), len(cfg.retained), len(seeds))
 	table, err := dht.New(ctx, h, dht.Mode(dht.ModeClient), dht.ProtocolPrefix("/quai"), dht.BootstrapPeers(seeds...))
 	if err != nil {
 		h.Close()
 		return nil, err
 	}
 	p := &publicPeers{host: h, dht: table, request: stockRead}
-	attempted := make(map[peer.ID]bool)
+	bootstrapCtx, stopBootstrap := context.WithTimeout(ctx, 75*time.Second)
+	attempted, err := connectBootstrap(bootstrapCtx, seeds, h.ID(), h.Connect, func() int { return len(h.Network().Peers()) }, bootstrapWait)
+	stopBootstrap()
+	if err != nil {
+		p.close()
+		return nil, discoveryError(err)
+	}
+	p.startPeerCache(ctx, cfg)
 	connect := func(pi peer.AddrInfo) {
-		if attempted[pi.ID] || pi.ID == h.ID() || len(attempted) >= 8 {
+		if attempted[pi.ID] || pi.ID == h.ID() || len(attempted) >= bootstrapDialLimit || ctx.Err() != nil {
 			return
 		}
 		attempted[pi.ID] = true
-		dial, cancel := context.WithTimeout(ctx, 4*time.Second)
+		dial, cancel := context.WithTimeout(ctx, bootstrapDialTimeout)
 		defer cancel()
 		if err := h.Connect(dial, pi); err != nil {
 			log.Printf("public dial %s: %v", pi.ID, err)
 		}
-	}
-	for _, seed := range seeds {
-		connect(seed)
-	}
-	if len(h.Network().Peers()) == 0 {
-		p.close()
-		return nil, errors.New("released Colosseum seeds unreachable")
 	}
 	if err := table.Bootstrap(ctx); err != nil {
 		log.Printf("public DHT bootstrap: %v", err)
@@ -215,6 +213,10 @@ func openPublicPeers(ctx context.Context, options ...libp2p.Option) (*publicPeer
 	discover(common.Location{}, len(attempted)+2)
 	discover(common.Location{0}, len(attempted)+1)
 	discover(zone, 8)
+	if err := ctx.Err(); err != nil {
+		p.close()
+		return nil, err
+	}
 	log.Printf("stock public peers connected=%d Prime topic peers=%d", len(h.Network().Peers()), len(p.primePeers))
 	return p, nil
 }

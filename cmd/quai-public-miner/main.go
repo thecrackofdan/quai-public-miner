@@ -355,10 +355,22 @@ func run() error {
 	identityFile := flag.String("identity-file", "", "private libp2p identity file (empty uses an ephemeral identity)")
 	discoveryDir := flag.String("discover-anchor", "", "propose a recent Prime coincidence in an empty private directory, then exit")
 	showVersion := flag.Bool("version", false, "print the client version")
+	peerFlags := registerPeerConfigFlags(flag.CommandLine)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return nil
+	}
+	peerConfig, err := peerFlags.prepare(*checkpoint, *discoveryDir, *identityFile, time.Now())
+	if err != nil {
+		return err
+	}
+	if peerConfig.cacheWarning != nil {
+		log.Printf("public peer cache ignored: %v", peerConfig.cacheWarning)
+	}
+	if peerConfig.cacheFile != "" || len(peerConfig.bootstrap) != 0 {
+		log.Printf("public peer configuration validated: configured=%d retained=%d; hints confer no trust; released Colosseum seeds unchanged",
+			len(peerConfig.bootstrap), len(peerConfig.retained))
 	}
 	if *discoveryDir != "" {
 		if *enablePublication || *sustained || *shaBudget != 0 || *scryptBudget != 0 || *kawpowBudget != 0 {
@@ -366,7 +378,7 @@ func run() error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return discoverAnchor(ctx, *discoveryDir)
+		return discoverAnchor(ctx, *discoveryDir, peerConfig)
 	}
 	pilot, err := stockpilot.New(map[types.PowID]int{
 		types.SHA_BCH: *shaBudget, types.Scrypt: *scryptBudget, types.Kawpow: *kawpowBudget,
@@ -424,7 +436,7 @@ func run() error {
 		}
 		options = append(options, libp2p.Identity(key))
 	}
-	public, err := openPublicPeers(ctx, options...)
+	public, err := openPublicPeers(ctx, peerConfig, options...)
 	if err != nil {
 		return err
 	}

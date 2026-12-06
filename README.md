@@ -69,6 +69,17 @@ Use a GPU miner with KawPoW Stratum support and select its KawPoW algorithm expl
 
 Without `-identity-file`, the libp2p identity is ephemeral. With it, the client creates a mode-0600 key in the existing private directory and reuses that file across restarts. Use a separate private directory and identity per instance. The identity is independent of the payout address. Never publish the key, logs or checkpoint evidence without review. Checkpoint evidence is written during operation and does not replace a currently reviewed anchor.
 
+### Optional peer configuration (validation-only development stage)
+
+The source accepts the same optional flags for anchor discovery and mining startup:
+
+- `-peer-cache-file PATH`: an optional cache snapshot. Its parent directory must already exist and be private (no group or other access); an existing file must be a regular mode-0600 file, not a symlink. Keep this file outside both the checkpoint and anchor proposal directories, including their subdirectories, and separate from the identity key. Use a dedicated private directory per instance.
+- `-bootstrap-peer MULTIADDRESS`: repeatable; accepts up to eight distinct literal public IP/TCP/peer-ID multiaddresses. The supported forms are `/ip4/IP/tcp/PORT/p2p/PEER_ID` and `/ip6/IP/tcp/PORT/p2p/PEER_ID`. DNS names, private/loopback addresses, relays, missing peer IDs and zero ports are not accepted for operator-supplied addresses. Validation does not prove reachability or peer trust.
+
+Omitting both flags preserves the released defaults. A missing or expired cache is treated as empty; corrupt or oversized cache contents are ignored with a diagnostic. The cache format is a JSON array of `address` and `last_success` (UTC timestamp) records, limited to 64 distinct addresses, 32 KiB and seven days of retention. The configuration phase reads but does not create, refresh or rewrite the cache.
+
+**Limitation:** these flags currently validate and load hints only. The existing released Colosseum bootstrap addresses and connection behavior remain unchanged; neither cached nor operator-supplied addresses are dialed yet. Startup still fails if the released bootstrap peers cannot be reached. Recording actual successful connections, reusing hints and bounded retry integration remain future work. No address is verified frontier evidence, and no flag replaces reviewed-anchor or freshness checks.
+
 Stop with Ctrl-C or send SIGTERM to the miner process and wait for it to exit. Prepare a fresh reviewed proposal before recovery or restart. Mining startup retrieves the reviewed coincidence from two distinct peers and verifies it again. It refuses an anchor older than five minutes and fails closed when required ancestry or context is unavailable. If the client reports `reviewed frontier required`, preserve the evidence, propose and review a new anchor, then relaunch. Do not bypass the recovery floor.
 
 The dashboard listens on an explicit loopback IP. Use `-dashboard 127.0.0.1:8091` to change port or `-dashboard=''` to disable it. A busy or invalid dashboard bind is logged and mining continues. For remote local inspection, use an SSH loopback tunnel. The API at `/api/v1/telemetry` is read-only, refreshes roughly every five seconds and retains 120 observations in memory. It includes worker aliases and telemetry only, with no wallet key, payout address, peer IDs or passwords. Hashrates are estimates from credited work, not hardware counters. CPU is expressed as a percentage of one core. Local hosts that share the machine can read the dashboard.
@@ -94,3 +105,39 @@ handoff count, **not a verified reward count**. Payment and inclusion display
 unverified in this release; see [Verification model](docs/VERIFICATION.md).
 The dashboard contains operator-configured listener endpoints and worker aliases;
 do not expose it to untrusted users.
+
+### Resilient public discovery
+
+The released Colosseum bootstrap defaults remain enabled. For a persistent
+discovery cache, create a private directory separate from the checkpoint
+and anchor-proposal directories, for example:
+
+```bash
+install -d -m 700 "$HOME/.local/state/quai-peer-discovery"
+PEER_CACHE="$HOME/.local/state/quai-peer-discovery/peers.json"
+```
+
+Pass `-peer-cache-file "$PEER_CACHE"` to **both** the read-only
+`-discover-anchor` command and the subsequent mining command. The same file
+can be reused after a restart. The client retains up to 64 recently observed
+outbound public IP/TCP/peer-ID endpoints, expires records after seven days,
+and updates the private cache atomically at startup, periodically and at
+shutdown. The file is optional, mode 0600 and limited to 32 KiB. Avoid using
+the same cache concurrently in multiple processes.
+
+Optional repeatable `-bootstrap-peer` arguments accept literal public
+IP/TCP/peer-ID multiaddresses (up to eight distinct configured addresses).
+DNS, relay addresses and private endpoints are not supported by these
+optional inputs. The released DNS seeds remain unchanged. Only use endpoints
+obtained from known public Quai discovery evidence or supplied by a node
+operator. Neither cached nor configured addresses confer consensus trust.
+
+Startup explicitly attempts at most eight distinct bootstrap identities,
+with per-dial deadlines and one retry after a cancellation-aware five-second
+backoff if no connection succeeds. It reserves part of its existing explicit
+dial budget for stock hierarchical provider discovery where possible.
+The retry phase is capped at 75 seconds. Independent anchor verification
+has a separate bounded budget; its age and two-peer requirements still apply.
+A first-time install without a reachable public discovery endpoint fails
+with an explicit diagnostic. Corrupt or oversized cache contents are ignored
+with a warning; unsafe file paths and modes fail configuration validation.
