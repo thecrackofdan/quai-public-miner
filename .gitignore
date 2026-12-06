@@ -1,0 +1,10 @@
+/bin/
+/dist/
+nodelogs/
+*.log
+*.key
+*.pem
+*.env
+!*.env.example
+verified-window.json
+proposal.txt

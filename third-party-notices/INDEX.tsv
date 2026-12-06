@@ -1,0 +1,174 @@
+module	version	local notice files
+github.com/DataDog/zstd	v1.4.5	github.com__DataDog__zstd/LICENSE
+github.com/VictoriaMetrics/fastcache	v1.12.2	github.com__VictoriaMetrics__fastcache/LICENSE
+github.com/adrg/xdg	v0.4.0	github.com__adrg__xdg/LICENSE
+github.com/bahlo/generic-list-go	v0.2.0	github.com__bahlo__generic-list-go/LICENSE
+github.com/benbjohnson/clock	v1.3.5	github.com__benbjohnson__clock/LICENSE
+github.com/beorn7/perks	v1.0.1	github.com__beorn7__perks/LICENSE
+github.com/btcsuite/btcd	v0.24.2	github.com__btcsuite__btcd/LICENSE
+github.com/btcsuite/btcd/btcec/v2	v2.3.2	github.com__btcsuite__btcd__btcec__v2/LICENSE
+github.com/btcsuite/btcd/btcutil	v1.1.6	github.com__btcsuite__btcd__btcutil/LICENSE
+github.com/btcsuite/btcd/chaincfg/chainhash	v1.1.0	github.com__btcsuite__btcd__chaincfg__chainhash/LICENSE
+github.com/btcsuite/btclog	v0.0.0-20170628155309-84c8d2346e9f	github.com__btcsuite__btclog/LICENSE
+github.com/btcsuite/go-socks	v0.0.0-20170105172521-4720035b7bfd	github.com__btcsuite__go-socks/LICENSE
+github.com/buger/jsonparser	v1.1.1	github.com__buger__jsonparser/LICENSE
+github.com/cespare/xxhash/v2	v2.3.0	github.com__cespare__xxhash__v2/LICENSE.txt
+github.com/cockroachdb/errors	v1.8.1	github.com__cockroachdb__errors/LICENSE
+github.com/cockroachdb/logtags	v0.0.0-20190617123548-eb05cc24525f	github.com__cockroachdb__logtags/LICENSE
+github.com/cockroachdb/pebble	v1.0.0	github.com__cockroachdb__pebble/LICENSE
+github.com/cockroachdb/redact	v1.0.8	github.com__cockroachdb__redact/LICENSE
+github.com/cockroachdb/sentry-go	v0.6.1-cockroachdb.2	github.com__cockroachdb__sentry-go/LICENSE
+github.com/containerd/cgroups	v1.1.0	github.com__containerd__cgroups/LICENSE
+github.com/coreos/go-systemd/v22	v22.5.0	github.com__coreos__go-systemd__v22/LICENSE, github.com__coreos__go-systemd__v22/NOTICE
+github.com/davecgh/go-spew	v1.1.2-0.20180830191138-d8f796af33cc	github.com__davecgh__go-spew/LICENSE
+github.com/davidlazar/go-crypto	v0.0.0-20200604182044-b73af7476f6c	github.com__davidlazar__go-crypto/LICENSE
+github.com/dchest/siphash	v1.2.3	github.com__dchest__siphash/LICENSE
+github.com/deckarep/golang-set	v1.8.0	github.com__deckarep__golang-set/LICENSE
+github.com/decred/dcrd/crypto/blake256	v1.0.1	github.com__decred__dcrd__crypto__blake256/LICENSE
+github.com/decred/dcrd/dcrec/secp256k1/v4	v4.2.0	github.com__decred__dcrd__dcrec__secp256k1__v4/LICENSE
+github.com/dgrijalva/jwt-go	v3.2.0+incompatible	github.com__dgrijalva__jwt-go/LICENSE
+github.com/docker/go-units	v0.5.0	github.com__docker__go-units/LICENSE
+github.com/dominant-strategies/bn256	v0.0.0-20250117181620-a3c0ff77c445	github.com__dominant-strategies__bn256/LICENSE
+github.com/dominant-strategies/ltcd	v0.0.0-20251016174055-4ac338381b32	github.com__dominant-strategies__ltcd/LICENSE
+github.com/dominant-strategies/ltcd/btcec/v2	v2.0.0-20251016174055-4ac338381b32	github.com__dominant-strategies__ltcd__btcec__v2/LICENSE
+github.com/dominant-strategies/ltcd/chaincfg/chainhash	v0.0.0-20251016174055-4ac338381b32	github.com__dominant-strategies__ltcd__chaincfg__chainhash/LICENSE
+github.com/dominant-strategies/ltcd/ltcutil	v0.0.0-20251016174055-4ac338381b32	github.com__dominant-strategies__ltcd__ltcutil/LICENSE
+github.com/dominant-strategies/ltcd/secp256k1_ltc	v0.0.0-20251016174055-4ac338381b32	github.com__dominant-strategies__ltcd__secp256k1_ltc/LICENSE
+github.com/edsrzf/mmap-go	v1.1.0	github.com__edsrzf__mmap-go/LICENSE
+github.com/elastic/gosigar	v0.14.2	github.com__elastic__gosigar/LICENSE, github.com__elastic__gosigar/NOTICE
+github.com/flynn/noise	v1.0.0	github.com__flynn__noise/LICENSE
+github.com/francoispqt/gojay	v1.2.13	github.com__francoispqt__gojay/LICENSE
+github.com/fsnotify/fsnotify	v1.6.0	github.com__fsnotify__fsnotify/LICENSE
+github.com/gcash/bchd	v0.21.1	github.com__gcash__bchd/LICENSE
+github.com/gcash/bchlog	v0.0.0-20180913005452-b4f036f92fa6	github.com__gcash__bchlog/LICENSE
+github.com/gcash/bchutil	v0.0.0-20250513235300-39ac514d072b	github.com__gcash__bchutil/LICENSE
+github.com/go-logr/logr	v1.4.2	github.com__go-logr__logr/LICENSE
+github.com/go-logr/stdr	v1.2.2	github.com__go-logr__stdr/LICENSE
+github.com/godbus/dbus/v5	v5.1.0	github.com__godbus__dbus__v5/LICENSE
+github.com/gogo/protobuf	v1.3.2	github.com__gogo__protobuf/LICENSE
+github.com/golang/snappy	v0.0.4	github.com__golang__snappy/LICENSE
+github.com/google/gopacket	v1.1.19	github.com__google__gopacket/LICENSE
+github.com/google/uuid	v1.6.0	github.com__google__uuid/LICENSE
+github.com/gorilla/websocket	v1.5.0	github.com__gorilla__websocket/LICENSE
+github.com/hashicorp/errwrap	v1.1.0	github.com__hashicorp__errwrap/LICENSE
+github.com/hashicorp/go-multierror	v1.1.1	github.com__hashicorp__go-multierror/LICENSE
+github.com/hashicorp/golang-lru	v0.5.4	github.com__hashicorp__golang-lru/LICENSE
+github.com/hashicorp/golang-lru/v2	v2.0.5	github.com__hashicorp__golang-lru__v2/LICENSE
+github.com/hashicorp/hcl	v1.0.0	github.com__hashicorp__hcl/LICENSE
+github.com/holiman/bloomfilter/v2	v2.0.3	github.com__holiman__bloomfilter__v2/MIT-NOTICE.txt (supplemental from module file header)
+github.com/holiman/uint256	v1.2.4	github.com__holiman__uint256/COPYING
+github.com/huin/goupnp	v1.3.0	github.com__huin__goupnp/LICENSE
+github.com/ipfs/boxo	v0.10.0	github.com__ipfs__boxo/LICENSE.md
+github.com/ipfs/go-cid	v0.4.1	github.com__ipfs__go-cid/LICENSE
+github.com/ipfs/go-datastore	v0.6.0	github.com__ipfs__go-datastore/LICENSE
+github.com/ipfs/go-log	v1.0.5	github.com__ipfs__go-log/LICENSE
+github.com/ipfs/go-log/v2	v2.5.1	github.com__ipfs__go-log__v2/LICENSE
+github.com/ipld/go-ipld-prime	v0.20.0	github.com__ipld__go-ipld-prime/LICENSE
+github.com/jackpal/go-nat-pmp	v1.0.2	github.com__jackpal__go-nat-pmp/LICENSE
+github.com/jbenet/go-temp-err-catcher	v0.1.0	github.com__jbenet__go-temp-err-catcher/LICENSE
+github.com/jbenet/goprocess	v0.1.4	github.com__jbenet__goprocess/LICENSE
+github.com/kaspanet/go-muhash	v0.0.4	github.com__kaspanet__go-muhash/LICENSE
+github.com/klauspost/compress	v1.18.0	github.com__klauspost__compress/LICENSE
+github.com/klauspost/cpuid/v2	v2.2.5	github.com__klauspost__cpuid__v2/LICENSE
+github.com/koron/go-ssdp	v0.0.4	github.com__koron__go-ssdp/LICENSE
+github.com/kr/pretty	v0.3.1	github.com__kr__pretty/License
+github.com/kr/text	v0.2.0	github.com__kr__text/License
+github.com/ledgerwatch/secp256k1	v1.0.0	github.com__ledgerwatch__secp256k1/LICENSE
+github.com/libp2p/go-buffer-pool	v0.1.0	github.com__libp2p__go-buffer-pool/LICENSE, github.com__libp2p__go-buffer-pool/LICENSE-BSD
+github.com/libp2p/go-cidranger	v1.1.0	github.com__libp2p__go-cidranger/LICENSE
+github.com/libp2p/go-flow-metrics	v0.1.0	github.com__libp2p__go-flow-metrics/LICENSE
+github.com/libp2p/go-libp2p	v0.32.1	github.com__libp2p__go-libp2p/LICENSE
+github.com/libp2p/go-libp2p-asn-util	v0.3.0	github.com__libp2p__go-libp2p-asn-util/LICENSE
+github.com/libp2p/go-libp2p-kad-dht	v0.25.2	github.com__libp2p__go-libp2p-kad-dht/LICENSE
+github.com/libp2p/go-libp2p-kbucket	v0.6.3	github.com__libp2p__go-libp2p-kbucket/LICENSE
+github.com/libp2p/go-libp2p-pubsub	v0.10.0	github.com__libp2p__go-libp2p-pubsub/LICENSE, github.com__libp2p__go-libp2p-pubsub/LICENSE-APACHE, github.com__libp2p__go-libp2p-pubsub/LICENSE-MIT
+github.com/libp2p/go-libp2p-record	v0.2.0	github.com__libp2p__go-libp2p-record/LICENSE
+github.com/libp2p/go-libp2p-routing-helpers	v0.7.2	github.com__libp2p__go-libp2p-routing-helpers/LICENSE
+github.com/libp2p/go-msgio	v0.3.0	github.com__libp2p__go-msgio/LICENSE
+github.com/libp2p/go-nat	v0.2.0	github.com__libp2p__go-nat/LICENSE
+github.com/libp2p/go-netroute	v0.2.1	github.com__libp2p__go-netroute/LICENSE
+github.com/libp2p/go-reuseport	v0.4.0	github.com__libp2p__go-reuseport/LICENSE
+github.com/libp2p/go-yamux/v4	v4.0.1	github.com__libp2p__go-yamux__v4/LICENSE, github.com__libp2p__go-yamux__v4/LICENSE-BSD
+github.com/magiconair/properties	v1.8.7	github.com__magiconair__properties/LICENSE.md
+github.com/mailru/easyjson	v0.7.7	github.com__mailru__easyjson/LICENSE
+github.com/marten-seemann/tcp	v0.0.0-20210406111302-dfbc87cc63fd	github.com__marten-seemann__tcp/LICENSE
+github.com/mattn/go-isatty	v0.0.20	github.com__mattn__go-isatty/LICENSE
+github.com/mattn/go-runewidth	v0.0.12	github.com__mattn__go-runewidth/LICENSE
+github.com/miekg/dns	v1.1.56	github.com__miekg__dns/COPYRIGHT, github.com__miekg__dns/LICENSE
+github.com/mikioh/tcpinfo	v0.0.0-20190314235526-30a79bb1804b	github.com__mikioh__tcpinfo/LICENSE
+github.com/mikioh/tcpopt	v0.0.0-20190314235656-172688c1accc	github.com__mikioh__tcpopt/LICENSE
+github.com/minio/sha256-simd	v1.0.1	github.com__minio__sha256-simd/LICENSE
+github.com/mitchellh/mapstructure	v1.5.0	github.com__mitchellh__mapstructure/LICENSE
+github.com/mr-tron/base58	v1.2.0	github.com__mr-tron__base58/LICENSE
+github.com/multiformats/go-base32	v0.1.0	github.com__multiformats__go-base32/LICENSE
+github.com/multiformats/go-base36	v0.2.0	github.com__multiformats__go-base36/LICENSE.md
+github.com/multiformats/go-multiaddr	v0.12.0	github.com__multiformats__go-multiaddr/LICENSE
+github.com/multiformats/go-multiaddr-dns	v0.3.1	github.com__multiformats__go-multiaddr-dns/LICENSE
+github.com/multiformats/go-multiaddr-fmt	v0.1.0	github.com__multiformats__go-multiaddr-fmt/LICENSE
+github.com/multiformats/go-multibase	v0.2.0	github.com__multiformats__go-multibase/LICENSE
+github.com/multiformats/go-multicodec	v0.9.0	github.com__multiformats__go-multicodec/LICENSE, github.com__multiformats__go-multicodec/LICENSE-APACHE, github.com__multiformats__go-multicodec/LICENSE-MIT
+github.com/multiformats/go-multihash	v0.2.3	github.com__multiformats__go-multihash/LICENSE
+github.com/multiformats/go-multistream	v0.5.0	github.com__multiformats__go-multistream/LICENSE
+github.com/multiformats/go-varint	v0.0.7	github.com__multiformats__go-varint/LICENSE
+github.com/munnerz/goautoneg	v0.0.0-20191010083416-a7dc8b61c822	github.com__munnerz__goautoneg/LICENSE
+github.com/natefinch/lumberjack	v2.0.0+incompatible	github.com__natefinch__lumberjack/LICENSE
+github.com/olekukonko/tablewriter	v0.0.5	github.com__olekukonko__tablewriter/LICENSE.md
+github.com/opencontainers/runtime-spec	v1.1.0	github.com__opencontainers__runtime-spec/LICENSE
+github.com/opentracing/opentracing-go	v1.2.0	github.com__opentracing__opentracing-go/LICENSE
+github.com/pbnjay/memory	v0.0.0-20210728143218-7b4eea64cf58	github.com__pbnjay__memory/LICENSE
+github.com/pelletier/go-toml/v2	v2.1.0	github.com__pelletier__go-toml__v2/LICENSE
+github.com/pires/go-proxyproto	v0.8.1	github.com__pires__go-proxyproto/LICENSE
+github.com/pkg/errors	v0.9.1	github.com__pkg__errors/LICENSE
+github.com/polydawn/refmt	v0.89.0	github.com__polydawn__refmt/LICENSE
+github.com/prometheus/client_golang	v1.22.0	github.com__prometheus__client_golang/LICENSE, github.com__prometheus__client_golang/NOTICE
+github.com/prometheus/client_model	v0.6.2	github.com__prometheus__client_model/LICENSE, github.com__prometheus__client_model/NOTICE
+github.com/prometheus/common	v0.63.0	github.com__prometheus__common/LICENSE, github.com__prometheus__common/NOTICE
+github.com/prometheus/procfs	v0.16.1	github.com__prometheus__procfs/LICENSE, github.com__prometheus__procfs/NOTICE
+github.com/prometheus/tsdb	v0.10.0	github.com__prometheus__tsdb/LICENSE
+github.com/quic-go/qpack	v0.4.0	github.com__quic-go__qpack/LICENSE.md
+github.com/quic-go/quic-go	v0.39.3	github.com__quic-go__quic-go/LICENSE
+github.com/quic-go/webtransport-go	v0.6.0	github.com__quic-go__webtransport-go/LICENSE
+github.com/raulk/go-watchdog	v1.3.0	github.com__raulk__go-watchdog/LICENSE-APACHE, github.com__raulk__go-watchdog/LICENSE-MIT
+github.com/remyoudompheng/bigfft	v0.0.0-20230129092748-24d4a6f8daec	github.com__remyoudompheng__bigfft/LICENSE
+github.com/rivo/uniseg	v0.2.0	github.com__rivo__uniseg/LICENSE.txt
+github.com/rogpeppe/go-internal	v1.13.1	github.com__rogpeppe__go-internal/LICENSE
+github.com/rs/cors	v1.11.1	github.com__rs__cors/LICENSE
+github.com/sagikazarmark/slog-shim	v0.1.0	github.com__sagikazarmark__slog-shim/LICENSE
+github.com/shirou/gopsutil	v3.21.11+incompatible	github.com__shirou__gopsutil/LICENSE
+github.com/shirou/gopsutil/v3	v3.23.12	github.com__shirou__gopsutil__v3/LICENSE
+github.com/sirupsen/logrus	v1.9.3	github.com__sirupsen__logrus/LICENSE
+github.com/spaolacci/murmur3	v1.1.0	github.com__spaolacci__murmur3/LICENSE
+github.com/spf13/afero	v1.10.0	github.com__spf13__afero/LICENSE.txt
+github.com/spf13/cast	v1.5.1	github.com__spf13__cast/LICENSE
+github.com/spf13/cobra	v1.7.0	github.com__spf13__cobra/LICENSE.txt
+github.com/spf13/pflag	v1.0.5	github.com__spf13__pflag/LICENSE
+github.com/spf13/viper	v1.17.0	github.com__spf13__viper/LICENSE
+github.com/subosito/gotenv	v1.6.0	github.com__subosito__gotenv/LICENSE
+github.com/syndtr/goleveldb	v1.0.1-0.20210819022825-2ae1ddf74ef7	github.com__syndtr__goleveldb/LICENSE
+github.com/tklauser/go-sysconf	v0.3.13	github.com__tklauser__go-sysconf/LICENSE
+github.com/tklauser/numcpus	v0.7.0	github.com__tklauser__numcpus/LICENSE
+github.com/whyrusleeping/go-keyspace	v0.0.0-20160322163242-5b898ac5add1	github.com__whyrusleeping__go-keyspace/LICENSE
+github.com/wk8/go-ordered-map/v2	v2.1.8	github.com__wk8__go-ordered-map__v2/LICENSE
+github.com/zquestz/grab	v0.0.0-20190224022517-abcee96e61b1	github.com__zquestz__grab/LICENSE
+go.opencensus.io	v0.24.0	go.opencensus.io/LICENSE
+go.opentelemetry.io/auto/sdk	v1.1.0	go.opentelemetry.io__auto__sdk/LICENSE
+go.opentelemetry.io/otel	v1.34.0	go.opentelemetry.io__otel/LICENSE
+go.opentelemetry.io/otel/metric	v1.34.0	go.opentelemetry.io__otel__metric/LICENSE
+go.opentelemetry.io/otel/trace	v1.34.0	go.opentelemetry.io__otel__trace/LICENSE
+go.uber.org/dig	v1.17.1	go.uber.org__dig/LICENSE
+go.uber.org/fx	v1.20.1	go.uber.org__fx/LICENSE
+go.uber.org/multierr	v1.11.0	go.uber.org__multierr/LICENSE.txt
+go.uber.org/zap	v1.26.0	go.uber.org__zap/LICENSE.txt
+golang.org/x/crypto	v0.38.0	golang.org__x__crypto/LICENSE, golang.org__x__crypto/PATENTS
+golang.org/x/exp	v0.0.0-20231006140011-7918f672742d	golang.org__x__exp/LICENSE, golang.org__x__exp/PATENTS
+golang.org/x/net	v0.40.0	golang.org__x__net/LICENSE, golang.org__x__net/PATENTS
+golang.org/x/sync	v0.14.0	golang.org__x__sync/LICENSE, golang.org__x__sync/PATENTS
+golang.org/x/sys	v0.33.0	golang.org__x__sys/LICENSE, golang.org__x__sys/PATENTS
+golang.org/x/text	v0.25.0	golang.org__x__text/LICENSE, golang.org__x__text/PATENTS
+gonum.org/v1/gonum	v0.14.0	gonum.org__v1__gonum/LICENSE
+google.golang.org/protobuf	v1.36.6	google.golang.org__protobuf/LICENSE, google.golang.org__protobuf/PATENTS
+gopkg.in/ini.v1	v1.67.0	gopkg.in__ini.v1/LICENSE
+gopkg.in/yaml.v3	v3.0.1	gopkg.in__yaml.v3/LICENSE, gopkg.in__yaml.v3/NOTICE
+lukechampine.com/blake3	v1.2.1	lukechampine.com__blake3/LICENSE
+lukechampine.com/uint128	v1.3.0	lukechampine.com__uint128/LICENSE
+modernc.org/mathutil	v1.6.0	modernc.org__mathutil/LICENSE

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Quai Workshare Miner</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div><h1>Quai Workshare Miner</h1><p id="version">Connecting to the local miner…</p></div>
+      <div class="status" id="status" role="status">Connecting</div>
+    </header>
+    <section class="metrics" aria-label="Miner summary">
+      <div><label>Accepted</label><strong id="accepted">—</strong></div>
+      <div><label>Rejected</label><strong id="rejected">—</strong></div>
+      <div><label>Rejection rate</label><strong id="rejection-rate">—</strong></div>
+      <div><label>Public peers</label><strong id="peer-count">—</strong></div>
+      <div><label>Resident memory</label><strong id="rss">—</strong></div>
+      <div><label>CPU · one core</label><strong id="cpu">—</strong></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><h2>Verified frontier</h2><p id="frontier-status">Waiting for a verified snapshot</p></div>
+      <div class="frontier">
+        <div><label>Prime</label><strong id="prime">—</strong></div>
+        <div><label>Region</label><strong id="region">—</strong></div>
+        <div><label>Zone 0,0</label><strong id="zone">—</strong></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><h2>Connected workers</h2><p id="worker-count"></p></div>
+      <div id="workers"></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><h2>Workshare publication</h2><p id="publication-mode"></p></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Algorithm</th><th>Qualified</th><th>Attempts</th><th>Local gossip</th><th>Withheld</th><th>Full-block class</th></tr></thead>
+        <tbody id="publication"></tbody>
+      </table></div>
+      <p id="other-publication"></p><p>Local acceptance and local gossip handoff are measured here. Network inclusion and wallet payment require independent verification.</p>
+    </section>
+    <section class="panel">
+      <div class="section-head"><h2>Recent activity</h2><p>Last 10 minutes · five-second samples</p></div>
+      <div class="charts">
+        <div><label>Estimated worker hashrate</label><canvas id="hashrate-chart" role="img" aria-label="Estimated worker hashrate trend, scaled separately by algorithm"></canvas><p>SHA-BCH · Scrypt · KawPoW<br>Each lane uses its own scale.</p></div>
+        <div><label>Local share decisions</label><canvas id="shares-chart" role="img" aria-label="Local share decisions per sample"></canvas><p>Accepted · Rejected</p></div>
+        <div><label>Resident memory</label><canvas id="memory-chart" role="img" aria-label="Resident memory trend"></canvas><p id="memory-trend"></p></div>
+      </div>
+    </section>
+    <footer id="updated">Awaiting telemetry</footer>
+  </main>
+</body>
+</html>

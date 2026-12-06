@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+:root { color-scheme: dark; background: #15171a; color: #f0f2f4; font: 15px/1.5 system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1180px; margin: auto; padding: 34px 24px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.55rem, 4vw, 2.3rem); letter-spacing: -.035em; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: .99rem; margin: 16px 0 7px; }
+p, label, footer { color: #b7bec5; font-size: .88rem; }
+strong { display: block; font-size: 1.35rem; font-weight: 620; letter-spacing: -.025em; }
+.top, .section-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.top { margin-bottom: 22px; }
+.status { padding: 5px 10px; border: 1px solid #56606a; border-radius: 6px; }
+.status.ready { color: #a7e4b6; border-color: #4f8b61; }
+.status.waiting { color: #f0c183; border-color: #a47d4e; }
+.metrics, .frontier, .charts { display: grid; gap: 10px; }
+.metrics { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.frontier, .charts { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 12px; }
+.metrics > div, .frontier > div, .charts > div { background: #22262b; padding: 12px; border-radius: 6px; }
+.panel { border: 1px solid #363c43; border-radius: 8px; padding: 16px; margin-top: 14px; }
+.panel > p { margin-top: 8px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; min-width: 570px; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 9px 8px; border-bottom: 1px solid #373d44; white-space: nowrap; }
+th { color: #b7bec5; font-size: .8rem; font-weight: 600; }
+th:first-child, td:first-child { text-align: left; }
+td:first-child { white-space: normal; overflow-wrap: anywhere; }
+details { text-align: left; white-space: normal; min-width: 8rem; }
+summary { color: #f0c183; cursor: pointer; }
+canvas { width: 100%; height: 114px; display: block; }
+footer { padding-top: 16px; }
+@media (max-width: 640px) {
+  main { padding: 20px 12px; }
+  .charts { grid-template-columns: 1fr; }
+  .frontier { gap: 5px; }
+  .frontier strong { font-size: 1.05rem; }
+}
