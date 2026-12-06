@@ -45,7 +45,7 @@ function workerTable(workers) {
     scroll.className = 'scroll';
     const table = element('table', null, scroll);
     const head = element('tr', null, element('thead', null, table));
-    for (const name of ['Worker', 'Status', 'Est. hashrate', 'Difficulty / mode', 'Submitted', 'Accepted', 'Rejected', 'Last accepted', 'Qualified', 'Published', 'Wallet rewards', 'Refusals']) {
+    for (const name of ['Worker', 'Status', 'Est. hashrate', 'Difficulty / mode', 'Submitted', 'Accepted', 'Rejected', 'Last accepted', 'Qualified', 'Published', 'Refusals']) {
       const cell = element('th', name, head);
       cell.scope = 'col';
     }
@@ -60,7 +60,7 @@ function workerTable(workers) {
         number.format(work.submitted), number.format(work.accepted),
         number.format(work.rejected) + ' · ' + percent(work.rejected, work.submitted),
         w.last_accepted ? new Date(w.last_accepted).toLocaleTimeString() : '—',
-        number.format(w.ordinary_qualified || 0), number.format(w.published || 0), 'Unverified']) {
+        number.format(w.ordinary_qualified || 0), number.format(w.published || 0)]) {
         element('td', value, row);
       }
       const cell = element('td', null, row);
@@ -141,12 +141,10 @@ function activityTable(data) {
     const code = element('code',short ? short.slice(0,12)+'…'+short.slice(-8):'—',id);
     code.className='activity-id'; code.title=short || '';
     element('td',item.outcome==='published'?'Published — awaiting confirmation':item.outcome,row);
-    element('td','Unverified',row);
-    element('td','Unverified',row);
   }
   if (!(data.activity || []).length) {
     const empty=element('td','No ordinary workshares found yet.',element('tr',null,root));
-    empty.colSpan=8; empty.className='activity-empty';
+    empty.colSpan=6; empty.className='activity-empty';
   }
   show('activity-note',data.worker_history_evictions ? 'Some older worker attribution totals have aged out of the bounded history.' : '');
 }

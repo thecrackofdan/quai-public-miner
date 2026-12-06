@@ -101,8 +101,8 @@ worker identities are capped at 128 and the publication attribution table at 256
 entries; old history can be evicted. Active sessions and fleet totals are not
 pruned by the inactive-worker limit. The recent activity feed retains 128
 qualifying proof events. A worker's published count is a local GossipSub
-handoff count, **not a verified reward count**. Payment and inclusion display
-unverified in this release; see [Verification model](docs/VERIFICATION.md).
+handoff count, **not a verified reward count**. Confirm payment separately through
+your wallet or QuaiScan; see [Verification model](docs/VERIFICATION.md).
 The dashboard contains operator-configured listener endpoints and worker aliases;
 do not expose it to untrusted users.
 
