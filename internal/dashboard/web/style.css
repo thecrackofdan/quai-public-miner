@@ -36,3 +36,12 @@ footer { padding-top: 16px; }
   .frontier { gap: 5px; }
   .frontier strong { font-size: 1.05rem; }
 }
+
+.mode-badge { font-size:.84rem; color:#f0c183; margin-top:6px; }
+.mode-badge.sustained { color:#a7e4b6; }
+.endpoints { display:flex; flex-wrap:wrap; gap:8px 20px; color:#b7bec5; font-size:.85rem; padding:10px 0; }
+.footer { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.footer a { color:#94c8ed; text-decoration:none; }
+.footer a:hover { text-decoration:underline; }
+.activity-id { font-family:ui-monospace,monospace; font-size:.78rem; }
+.activity-empty { color:#b7bec5; text-align:left; }

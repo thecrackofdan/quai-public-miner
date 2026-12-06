@@ -62,7 +62,15 @@ func (b *miningBackend) GetPendingHeader(pow types.PowID, payout common.Address,
 	return work, err
 }
 
-func (b *miningBackend) GetPendingHeaderForSubmission(pow types.PowID, _ common.Address, extra []byte, lock uint8) (*types.WorkObject, stratum.MiningDispatchFunc, func(*types.WorkObject) error, error) {
+func (b *miningBackend) GetPendingHeaderForSubmission(pow types.PowID, address common.Address, extra []byte, lock uint8) (*types.WorkObject, stratum.MiningDispatchFunc, func(*types.WorkObject) error, error) {
+	work, guard, submit, err := b.GetPendingHeaderForAttributedSubmission(pow, address, extra, lock)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return work, guard, func(solved *types.WorkObject) error { return submit(solved, stratum.MiningAttribution{}) }, nil
+}
+
+func (b *miningBackend) GetPendingHeaderForAttributedSubmission(pow types.PowID, _ common.Address, extra []byte, lock uint8) (*types.WorkObject, stratum.MiningDispatchFunc, func(*types.WorkObject, stratum.MiningAttribution) error, error) {
 	b.lockRead()
 	defer b.mu.RUnlock()
 	if !b.ready {
@@ -76,12 +84,12 @@ func (b *miningBackend) GetPendingHeaderForSubmission(pow types.PowID, _ common.
 	parent, seal := work.WorkObjectHeader().ParentHash(), work.SealHash()
 	signedTime := time.Unix(int64(template.SignatureTime()), 0)
 	guard := b.issuedJobGuard(parent, work.NumberU64(common.ZONE_CTX)-1, signedTime, false)
-	submit := func(solved *types.WorkObject) error {
+	submit := func(solved *types.WorkObject, attribution stratum.MiningAttribution) error {
 		if solved.SealHash() != seal || solved.AuxPow() == nil || solved.AuxPow().PowID() != pow ||
 			solved.AuxPow().ConvertToTemplate().SignatureTime() != uint32(signedTime.Unix()) {
 			return errors.New("qualified solution does not bind to the exact issued seal and donor time")
 		}
-		return b.ReceiveMinedHeader(solved)
+		return b.receiveAttributed(solved, attribution)
 	}
 	return work, guard, submit, nil
 }
@@ -172,6 +180,9 @@ func (b *miningBackend) issuedJobGuard(parent common.Hash, parentHeight uint64, 
 }
 
 func (b *miningBackend) ReceiveMinedHeader(work *types.WorkObject) error {
+	return b.receiveAttributed(work, stratum.MiningAttribution{})
+}
+func (b *miningBackend) receiveAttributed(work *types.WorkObject, attribution stratum.MiningAttribution) error {
 	class, wire, err := b.window.WorkshareWire(work)
 	if err != nil {
 		return err
@@ -196,6 +207,10 @@ func (b *miningBackend) ReceiveMinedHeader(work *types.WorkObject) error {
 			topic, work.Hash(), key, len(wire))
 		if b.pilot != nil {
 			candidate := stockpilot.Candidate{Lane: work.AuxPow().PowID(), Identity: key, Wire: wire}
+			if b.dashboard != nil {
+				candidate.Observer = stockpilot.Attribution{WorkerKey: attribution.WorkerKey,
+					WorkerName: attribution.WorkerName, Difficulty: attribution.ProofDifficulty, Hash: work.Hash()}
+			}
 			if b.pilot.Enabled() {
 				candidate.Work = types.NewWorkObject(types.CopyWorkObjectHeader(work.WorkObjectHeader()), nil, nil)
 			}
@@ -432,6 +447,7 @@ func run() error {
 	}
 	if *dashboardAddr != "" {
 		backend.enableDashboard()
+		pilot.EnableActivity()
 		heads, _ := frontier.selector.Best()
 		backend.observeDashboard(frontier, heads, 0)
 	}
@@ -461,7 +477,7 @@ func run() error {
 		} else if pilot.Enabled() {
 			mode = "pilot"
 		}
-		addr, stopDashboard, err := dashboard.Start(*dashboardAddr, dashboardSampler(backend, public, server, started, mode))
+		addr, stopDashboard, err := dashboard.Start(*dashboardAddr, dashboardSampler(backend, public, server, started, mode, [3]string{*sha, *scrypt, *kawpow}))
 		if err != nil {
 			log.Printf("local dashboard unavailable: %v", err)
 		} else {

@@ -7,3 +7,21 @@ This is bounded verification from a reviewed anchor. It does not validate histor
 Stratum retains session-owned immutable jobs and uses their issued targets for proof checks. Loss of new-job issuance authority does not automatically invalidate ordinary local work. Local credit requires a fresh signed template and verified eligible ancestry. For an already-hashed submission during active frontier settlement, the final guard may wait up to 250 ms and then recheck once. No credit is authorized while the needed evidence is unresolved. Duplicate and displacement checks remain in force.
 
 Public publication repeats the independent proof, wire identity, selected ancestry and freshness checks. The miner does not submit full blocks, run a remote payment API, or verify a wallet balance. In the dashboard, local share counters and GossipSub handoffs are separate from canonical inclusion and paid rewards.
+
+## Workshare activity and rewards
+
+A locally qualifying proof is not an inclusion receipt. The activity feed records
+the exact proof identity, workshare hash, worker alias, algorithm, achieved proof
+difficulty, time and the local publication outcome. Publication means the local
+GossipSub handoff returned successfully; it does not establish remote acceptance.
+A successful handoff is displayed as awaiting confirmation.
+
+Stock block views can contain the committed uncle/workshare headers. Establishing
+inclusion would require checking the exact workshare hash in a commitment-complete
+body on the verified selected frontier and handling subsequent branch replacement.
+This beta does not implement that ongoing inclusion tracker. Reward calculation in
+upstream `core/state_processor.go` also depends on the inclusion context,
+reward allocation, exchange rate and execution state. A validated header or local
+publication event alone cannot prove payment or amount. This client neither
+executes the full state nor requests a wallet key; per-worker paid rewards and
+amounts are therefore **unverified**, not zero. Inspect wallet receipts separately.

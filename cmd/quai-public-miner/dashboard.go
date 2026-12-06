@@ -12,7 +12,7 @@ import (
 	"github.com/dominant-strategies/go-quai/common"
 	"github.com/dominant-strategies/go-quai/core"
 	"github.com/dominant-strategies/go-quai/internal/dashboard"
-	"github.com/dominant-strategies/go-quai/internal/stockpilot"
+
 	"github.com/dominant-strategies/go-quai/stratum"
 )
 
@@ -51,7 +51,7 @@ func (b *miningBackend) observePending(pending int) {
 	}
 }
 
-func dashboardSampler(b *miningBackend, p *publicPeers, s *stratum.Server, started time.Time, mode string) func() dashboard.Snapshot {
+func dashboardSampler(b *miningBackend, p *publicPeers, s *stratum.Server, started time.Time, mode string, endpoints [3]string) func() dashboard.Snapshot {
 	var previous time.Time
 	var previousCPU time.Duration
 	return func() dashboard.Snapshot {
@@ -71,12 +71,19 @@ func dashboardSampler(b *miningBackend, p *publicPeers, s *stratum.Server, start
 		data := dashboard.Snapshot{Version: version, UptimeSeconds: int64(now.Sub(started).Seconds()),
 			PeerCount: len(p.host.Network().Peers()), IssuanceReady: ready, LocalReady: local,
 			Status: phase, Publication: mode, Totals: totals, Workers: workers,
-			Outcomes: make(map[string]stockpilot.Counters)}
+			Endpoints: endpoints}
 		if view != nil {
 			data.Frontier, data.Unresolved = &view.Frontier, view.pending
 		}
-		for lane, count := range b.pilot.Snapshot() {
-			data.Outcomes[lane.String()] = count
+		keys := make([]string, 0, len(workers))
+		for _, w := range workers {
+			keys = append(keys, w.Key)
+		}
+		lanes, activity, attribution, evictions := b.pilot.DashboardSnapshot(keys)
+		data.Outcomes, data.Activity, data.WorkerHistoryEvictions = lanes, activity, evictions
+		for i := range workers {
+			counts := attribution[workers[i].Key]
+			workers[i].Qualified, workers[i].Published = counts.Qualified, counts.Published
 		}
 		if raw, err := os.ReadFile("/proc/self/statm"); err == nil {
 			var virtual, resident uint64

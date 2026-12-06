@@ -25,10 +25,12 @@ const MaxLaneBudget = 4
 const maxSustainedIdentities = 65536
 
 type Candidate struct {
-	Lane     types.PowID
-	Identity common.Hash
-	Work     *types.WorkObject
-	Wire     []byte
+	Observer   Attribution
+	activityID uint64
+	Lane       types.PowID
+	Identity   common.Hash
+	Work       *types.WorkObject
+	Wire       []byte
 }
 
 type Counters struct {
@@ -52,6 +54,7 @@ type laneState struct {
 }
 
 type Pilot struct {
+	activity  *activityHistory
 	mu        sync.Mutex
 	lanes     map[types.PowID]*laneState
 	pending   map[common.Hash]bool
@@ -106,19 +109,26 @@ func (p *Pilot) Offer(c Candidate) {
 		return
 	}
 	state.Qualified++
+	p.offerActivity(&c)
 	switch {
 	case !p.sustained && state.budget == 0:
 		state.Disabled++
+		p.finishActivity(c, "disabled")
 	case p.closed:
 		state.Cancelled++
+		p.finishActivity(c, "cancelled")
 	case p.pending[c.Identity] || p.attempted[c.Identity]:
 		state.Duplicate++
+		p.finishActivity(c, "duplicate")
 	case !p.sustained && state.Attempts+state.pending >= state.budget:
 		state.BudgetExhausted++
+		p.finishActivity(c, "budget exhausted")
 	case len(p.queue) == cap(p.queue):
 		state.QueueFull++
+		p.finishActivity(c, "queue full")
 	case p.sustained && len(p.attempted)+len(p.pending) >= maxSustainedIdentities:
 		state.LedgerFull++
+		p.finishActivity(c, "ledger full")
 		log.Printf("stock publication ledger full algorithm=%s proof=%s", c.Lane, c.Identity)
 	default:
 		p.pending[c.Identity] = true
@@ -164,8 +174,10 @@ func (p *Pilot) process(ctx context.Context, c Candidate, guard func(Candidate, 
 	if attempted {
 		if err == nil {
 			state.Published++
+			p.finishActivity(c, "published")
 		} else {
 			state.PublishError++
+			p.finishActivity(c, "publish error")
 		}
 		log.Printf("stock workshare handoff algorithm=%s proof=%s bytes=%d local_gossip_accepted=%t error=%v outcome_utc=%s",
 			c.Lane, c.Identity, len(c.Wire), err == nil, err, time.Now().UTC().Format(time.RFC3339Nano))
@@ -174,8 +186,10 @@ func (p *Pilot) process(ctx context.Context, c Candidate, guard func(Candidate, 
 	state.pending--
 	if ctx.Err() != nil {
 		state.Cancelled++
+		p.finishActivity(c, "cancelled")
 	} else {
 		state.Ineligible++
+		p.finishActivity(c, "withheld")
 	}
 	log.Printf("stock workshare withheld algorithm=%s proof=%s error=%v", c.Lane, c.Identity, err)
 }
@@ -193,6 +207,7 @@ func (p *Pilot) Run(ctx context.Context, guard func(Candidate, func() error) err
 			state := p.lanes[c.Lane]
 			state.pending--
 			state.Cancelled++
+			p.finishActivity(c, "cancelled")
 		}
 	}()
 	for ctx.Err() == nil {

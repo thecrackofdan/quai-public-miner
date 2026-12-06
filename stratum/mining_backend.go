@@ -39,9 +39,12 @@ type GuardedMiningBackend interface {
 // MiningAttribution identifies the Stratum worker that produced a candidate.
 // This metadata is observational and never establishes consensus validity.
 type MiningAttribution struct {
-	Worker    string
-	Algorithm types.PowID
-	JobID     string
+	WorkerKey       string
+	WorkerName      string
+	ProofDifficulty float64
+	Worker          string
+	Algorithm       types.PowID
+	JobID           string
 }
 
 // AttributedRegisteredMiningBackend optionally accepts worker attribution

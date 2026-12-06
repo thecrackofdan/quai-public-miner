@@ -96,10 +96,7 @@ func (ps *PoolStats) recordShareDecision(address, worker, algorithm string, d sh
 			break
 		}
 	}
-	key := address
-	if worker != "" {
-		key = address + "." + worker + "." + algorithm
-	}
+	key := workerAccountingKey(address, worker, algorithm)
 	ps.mu.Lock()
 	ps.shareDecisions[index].record(d.reason)
 	if w := ps.workers[key]; address != "" && w != nil && w.Algorithm == algorithm {

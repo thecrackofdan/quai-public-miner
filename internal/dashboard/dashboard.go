@@ -40,21 +40,24 @@ type Point struct {
 }
 
 type Snapshot struct {
-	Version       string                                     `json:"version"`
-	UptimeSeconds int64                                      `json:"uptime_seconds"`
-	PeerCount     int                                        `json:"peer_count"`
-	Frontier      *Frontier                                  `json:"frontier,omitempty"`
-	Status        string                                     `json:"status"`
-	IssuanceReady bool                                       `json:"issuance_ready"`
-	LocalReady    bool                                       `json:"local_ready"`
-	Unresolved    int                                        `json:"unresolved"`
-	Publication   string                                     `json:"publication_mode"`
-	Totals        map[string]stratum.ShareAccountingSnapshot `json:"totals"`
-	Workers       []stratum.DashboardWorker                  `json:"workers"`
-	Outcomes      map[string]stockpilot.Counters             `json:"publication"`
-	CPUPercent    float64                                    `json:"cpu_percent_one_core"`
-	RSSBytes      uint64                                     `json:"rss_bytes"`
-	History       []Point                                    `json:"history"`
+	Endpoints              [3]string                                  `json:"stratum_endpoints"`
+	Activity               []stockpilot.Activity                      `json:"activity"`
+	WorkerHistoryEvictions uint64                                     `json:"worker_history_evictions"`
+	Version                string                                     `json:"version"`
+	UptimeSeconds          int64                                      `json:"uptime_seconds"`
+	PeerCount              int                                        `json:"peer_count"`
+	Frontier               *Frontier                                  `json:"frontier,omitempty"`
+	Status                 string                                     `json:"status"`
+	IssuanceReady          bool                                       `json:"issuance_ready"`
+	LocalReady             bool                                       `json:"local_ready"`
+	Unresolved             int                                        `json:"unresolved"`
+	Publication            string                                     `json:"publication_mode"`
+	Totals                 map[string]stratum.ShareAccountingSnapshot `json:"totals"`
+	Workers                []stratum.DashboardWorker                  `json:"workers"`
+	Outcomes               map[string]stockpilot.Counters             `json:"publication"`
+	CPUPercent             float64                                    `json:"cpu_percent_one_core"`
+	RSSBytes               uint64                                     `json:"rss_bytes"`
+	History                []Point                                    `json:"history"`
 }
 
 type dashboard struct {

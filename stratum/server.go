@@ -390,10 +390,7 @@ func (s *Server) registerSession(sess *session) {
 		} else if sess.varDiffEnabled {
 			mode = "vardiff"
 		}
-		key := sess.user
-		if sess.workerName != "" {
-			key += "." + sess.workerName + "." + sess.chain
-		}
+		key := workerAccountingKey(sess.user, sess.workerName, sess.chain)
 		name := sess.workerName
 		if len(name) > 96 {
 			name = name[:96]
@@ -411,6 +408,17 @@ func (s *Server) registerSession(sess *session) {
 	// Record worker connection metrics
 	RecordWorkerConnected(sess.chain)
 	RecordWorkerOnline(sess.user, sess.workerName, sess.chain, true)
+	if s.config.DashboardAccounting {
+		active := make(map[string]bool)
+		for _, lane := range []map[*session]struct{}{s.sessionsSHA, s.sessionsScrypt, s.sessionsKawpow} {
+			for session := range lane {
+				if session.dashboard.key != "" {
+					active[session.dashboard.key] = true
+				}
+			}
+		}
+		s.stats.pruneDashboardWorkers(active)
+	}
 }
 
 // unregisterSession removes a session from the appropriate algorithm's session map
@@ -429,6 +437,17 @@ func (s *Server) unregisterSession(sess *session) {
 	if sess.authorized {
 		RecordWorkerDisconnected(sess.chain)
 		RecordWorkerOnline(sess.user, sess.workerName, sess.chain, false)
+	}
+	if s.config.DashboardAccounting {
+		active := make(map[string]bool)
+		for _, lane := range []map[*session]struct{}{s.sessionsSHA, s.sessionsScrypt, s.sessionsKawpow} {
+			for session := range lane {
+				if session.dashboard.key != "" {
+					active[session.dashboard.key] = true
+				}
+			}
+		}
+		s.stats.pruneDashboardWorkers(active)
 	}
 }
 
@@ -1714,7 +1733,7 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 			sess.minerDifficulty = newDifficulty
 			sess.skipBlocks, sess.lock, sess.parentUpdate = newSkipBlocks, newLock, newParentUpdate
 			// If re-authorizing with different worker name, disconnect old worker first
-			if wasAuthorized && (oldUser != sess.user || oldWorkerName != sess.workerName) {
+			if wasAuthorized && (!strings.EqualFold(oldUser, sess.user) || oldWorkerName != sess.workerName) {
 				s.stats.WorkerDisconnected(oldUser, oldWorkerName, sess.chain)
 			}
 			if sess.minerDifficulty != nil && *sess.minerDifficulty < minShaDiff && sess.chain == "sha256" {
@@ -2697,6 +2716,7 @@ func (s *Server) submitAsWorkShare(sess *session, curJob *job, ex2hex, ntimeHex,
 	hashBytes := s.proofs.VerifyAuxPoW(templateHeader).Bytes()
 	d.proof = "hash_computed"
 	var qualified *types.WorkObject
+	var qualifiedDifficulty float64
 	finalize := func(notify func(interface{}) error) (bool, error) {
 		powHashBigInt := new(big.Int).SetBytes(hashBytes)
 
@@ -2927,6 +2947,7 @@ func (s *Server) submitAsWorkShare(sess *session, curJob *job, ex2hex, ntimeHex,
 			sess.mu.Unlock()
 			s.stats.ShareSubmittedWithDiff(sess.user, sess.workerName, algoName, total, invalid, stale, issued.difficulty, achievedStratumDiff, workshareStratumDiff, true, false)
 			qualified = pending
+			qualifiedDifficulty = achievedStratumDiff
 			return true, nil
 		}
 
@@ -3020,8 +3041,19 @@ func (s *Server) submitAsWorkShare(sess *session, curJob *job, ex2hex, ntimeHex,
 	if err != nil && !entered {
 		d.guardFailure(err)
 	}
-	if err == nil && qualified != nil && curJob.submit != nil {
-		if submitErr := curJob.submit(qualified); submitErr != nil {
+	if err == nil && qualified != nil && (curJob.submit != nil || curJob.submitAttributed != nil) {
+		var submitErr error
+		if curJob.submitAttributed != nil {
+			submitErr = curJob.submitAttributed(qualified, MiningAttribution{
+				WorkerKey:  workerAccountingKey(sess.user, sess.workerName, sess.chain),
+				WorkerName: sess.workerName, Worker: sess.workerName,
+				Algorithm: powIDFromChain(sess.chain), JobID: curJob.id,
+				ProofDifficulty: qualifiedDifficulty,
+			})
+		} else {
+			submitErr = curJob.submit(qualified)
+		}
+		if submitErr != nil {
 			s.logger.WithFields(log.Fields{"jobID": curJob.id, "chain": sess.chain, "error": submitErr}).Warn("credited issued workshare not queued for publication")
 		}
 	}
@@ -3111,6 +3143,7 @@ func (s *Server) submitKawpowShare(sess *session, kawJob *kawpowJob, nonceHex, _
 
 	d.proof = "hash_computed"
 	var qualified *types.WorkObject
+	var qualifiedDifficulty float64
 	d.stage = "finalize_guard"
 	entered := false
 	err = s.withShareAuthorization(sess, guard, func(notify func(interface{}) error) error {
@@ -3339,6 +3372,7 @@ func (s *Server) submitKawpowShare(sess *session, kawJob *kawpowJob, nonceHex, _
 			sess.mu.Unlock()
 			s.stats.ShareSubmittedWithDiff(sess.user, sess.workerName, "kawpow", total, invalid, stale, issued.difficulty, achievedStratumDiff, workshareStratumDiff, true, false)
 			qualified = pending
+			qualifiedDifficulty = achievedStratumDiff
 			return nil
 		}
 
@@ -3419,8 +3453,19 @@ func (s *Server) submitKawpowShare(sess *session, kawJob *kawpowJob, nonceHex, _
 	if err != nil && !entered {
 		d.guardFailure(err)
 	}
-	if err == nil && qualified != nil && kawJob.submit != nil {
-		if submitErr := kawJob.submit(qualified); submitErr != nil {
+	if err == nil && qualified != nil && (kawJob.submit != nil || kawJob.submitAttributed != nil) {
+		var submitErr error
+		if kawJob.submitAttributed != nil {
+			submitErr = kawJob.submitAttributed(qualified, MiningAttribution{
+				WorkerKey:  workerAccountingKey(sess.user, sess.workerName, sess.chain),
+				WorkerName: sess.workerName, Worker: sess.workerName,
+				Algorithm: powIDFromChain(sess.chain), JobID: kawJob.id,
+				ProofDifficulty: qualifiedDifficulty,
+			})
+		} else {
+			submitErr = kawJob.submit(qualified)
+		}
+		if submitErr != nil {
 			s.logger.WithFields(log.Fields{"jobID": kawJob.id, "chain": sess.chain, "error": submitErr}).Warn("credited issued workshare not queued for publication")
 		}
 	}

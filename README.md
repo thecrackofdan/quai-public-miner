@@ -71,10 +71,26 @@ Without `-identity-file`, the libp2p identity is ephemeral. With it, the client 
 
 Stop with Ctrl-C or send SIGTERM to the miner process and wait for it to exit. Prepare a fresh reviewed proposal before recovery or restart. Mining startup retrieves the reviewed coincidence from two distinct peers and verifies it again. It refuses an anchor older than five minutes and fails closed when required ancestry or context is unavailable. If the client reports `reviewed frontier required`, preserve the evidence, propose and review a new anchor, then relaunch. Do not bypass the recovery floor.
 
-The dashboard listens on an explicit loopback IP. Use `-dashboard 127.0.0.1:8091` to change port or `-dashboard=''` to disable it. A busy or invalid dashboard bind is logged and mining continues. For remote local inspection, use an SSH loopback tunnel. The API at `/api/v1/telemetry` is read-only, refreshes roughly every five seconds and retains 120 observations in memory. It includes worker aliases and telemetry only, with no wallet key, payout address, peer IDs, device addresses or passwords. Hashrates are estimates from credited work, not hardware counters. CPU is expressed as a percentage of one core. Local hosts that share the machine can read the dashboard.
+The dashboard listens on an explicit loopback IP. Use `-dashboard 127.0.0.1:8091` to change port or `-dashboard=''` to disable it. A busy or invalid dashboard bind is logged and mining continues. For remote local inspection, use an SSH loopback tunnel. The API at `/api/v1/telemetry` is read-only, refreshes roughly every five seconds and retains 120 observations in memory. It includes worker aliases and telemetry only, with no wallet key, payout address, peer IDs or passwords. Hashrates are estimates from credited work, not hardware counters. CPU is expressed as a percentage of one core. Local hosts that share the machine can read the dashboard.
 
 See [Operations](docs/OPERATIONS.md) for systemd and troubleshooting, [Verification model](docs/VERIFICATION.md) for the trust assumptions and [Qualification](docs/QUALIFICATION.md) for measured limits.
 
 ## License and upstream
 
 This is an independent project based on [go-quai v0.57.1](https://github.com/dominant-strategies/go-quai/tree/6561a9f89a027fb5b76fbe75ecf48ffe93c8370d). The [GNU GPLv3 text](LICENSE), upstream copyright notices and [file provenance](SOURCE-PROVENANCE.tsv) accompany this distribution. The build includes stock library code shared with go-quai. It builds the standalone workshare miner, with no custom provider command. See [Attribution and corresponding source](docs/BUILD.md) for dependency notices and release materials.
+
+### Individual worker and workshare dashboard
+
+The dashboard displays the configured Stratum endpoints, publication mode, last
+successful refresh, independent worker rows and algorithm-specific estimated
+hashrates. Reconnecting with the same payout bytes, worker suffix and algorithm
+retains share accounting; address capitalization is not a separate identity.
+Use unique worker suffixes to distinguish devices. Historical inactive dashboard
+worker identities are capped at 128 and the publication attribution table at 256
+entries; old history can be evicted. Active sessions and fleet totals are not
+pruned by the inactive-worker limit. The recent activity feed retains 128
+qualifying proof events. A worker's published count is a local GossipSub
+handoff count, **not a verified reward count**. Payment and inclusion display
+unverified in this release; see [Verification model](docs/VERIFICATION.md).
+The dashboard contains operator-configured listener endpoints and worker aliases;
+do not expose it to untrusted users.

@@ -2,6 +2,7 @@ package stratum
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ func formatAlgoHashrate(hashrate float64, algorithm string) string {
 
 // WorkerStats tracks statistics for a connected miner
 type WorkerStats struct {
+	LastAcceptedAt time.Time `json:"-"`
 	shareDecisions shareDecisionCounts
 	Address        string    `json:"address"`
 	WorkerName     string    `json:"workerName"`
@@ -115,10 +117,7 @@ func (ps *PoolStats) WorkerConnected(address, workerName, algorithm string) {
 	defer ps.mu.Unlock()
 
 	// Use address.workerName as key to support multiple workers per address
-	key := address
-	if workerName != "" {
-		key = address + "." + workerName + "." + algorithm
-	}
+	key := workerAccountingKey(address, workerName, algorithm)
 
 	if worker, exists := ps.workers[key]; exists {
 		// If worker is already connected, this is a redundant authorization.
@@ -128,6 +127,7 @@ func (ps *PoolStats) WorkerConnected(address, workerName, algorithm string) {
 		}
 		worker.ConnectedAt = time.Now()
 		worker.CumulativeWork = 0
+		worker.IsConnected = true
 	} else {
 		ps.workers[key] = &WorkerStats{
 			Address:     address,
@@ -144,10 +144,7 @@ func (ps *PoolStats) WorkerDisconnected(address, workerName, algorithm string) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	key := address
-	if workerName != "" {
-		key = address + "." + workerName + "." + algorithm
-	}
+	key := workerAccountingKey(address, workerName, algorithm)
 
 	if worker, exists := ps.workers[key]; exists {
 		worker.IsConnected = false
@@ -173,10 +170,7 @@ func (ps *PoolStats) ShareSubmittedWithDiff(address, workerName, algorithm strin
 	})
 	ps.pruneShareWindow()
 
-	key := address
-	if workerName != "" {
-		key = address + "." + workerName + "." + algorithm
-	}
+	key := workerAccountingKey(address, workerName, algorithm)
 
 	now := time.Now()
 
@@ -198,6 +192,7 @@ func (ps *PoolStats) ShareSubmittedWithDiff(address, workerName, algorithm strin
 	worker.LastShareAt = now
 	worker.Difficulty = poolDiff
 	if valid {
+		worker.LastAcceptedAt = now
 		// Track first share info
 		isFirstShare := worker.SharesValid == 0
 		if isFirstShare {
@@ -326,7 +321,7 @@ func (ps *PoolStats) GetWorkersForAddress(address string) []WorkerStats {
 
 	workers := make([]WorkerStats, 0)
 	for _, w := range ps.workers {
-		if w.Address == address {
+		if strings.EqualFold(w.Address, address) {
 			workers = append(workers, *w)
 		}
 	}
@@ -532,4 +527,35 @@ func (ps *PoolStats) GetTotalHashrate() float64 {
 		}
 	}
 	return total
+}
+
+func workerAccountingKey(address, name, algorithm string) string {
+	return strings.ToLower(address) + "." + name + "." + algorithm
+}
+
+// pruneDashboardWorkers retains all active identities and a bounded number of
+// disconnected ones. The aggregate decision counters are independent.
+func (ps *PoolStats) pruneDashboardWorkers(active map[string]bool) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for len(ps.workers) > len(active)+128 {
+		var oldest string
+		var stamp time.Time
+		for key, worker := range ps.workers {
+			if active[key] {
+				continue
+			}
+			at := worker.ConnectedAt
+			if worker.LastShareAt.After(at) {
+				at = worker.LastShareAt
+			}
+			if oldest == "" || at.Before(stamp) {
+				oldest, stamp = key, at
+			}
+		}
+		if oldest == "" {
+			break
+		}
+		delete(ps.workers, oldest)
+	}
 }

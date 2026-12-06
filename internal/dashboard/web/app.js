@@ -45,7 +45,7 @@ function workerTable(workers) {
     scroll.className = 'scroll';
     const table = element('table', null, scroll);
     const head = element('tr', null, element('thead', null, table));
-    for (const name of ['Worker', 'Est. hashrate', 'Difficulty', 'Submitted', 'Accepted', 'Rejected', 'Refusals']) {
+    for (const name of ['Worker', 'Status', 'Est. hashrate', 'Difficulty / mode', 'Submitted', 'Accepted', 'Rejected', 'Last accepted', 'Qualified', 'Published', 'Wallet rewards', 'Refusals']) {
       const cell = element('th', name, head);
       cell.scope = 'col';
     }
@@ -55,10 +55,12 @@ function workerTable(workers) {
       const label = w.name || 'Default worker';
       const work = w.shares;
       const mode = w.mode === 'vardiff' ? 'VarDiff' : w.mode;
-      for (const value of [label + (w.sessions > 1 ? ' (' + w.sessions + ' sessions)' : ''), rate(w.estimated_hashes_per_second),
+      for (const value of [label + (w.sessions > 1 ? ' (' + w.sessions + ' sessions)' : ''), w.connection_status, rate(w.estimated_hashes_per_second),
         (w.difficulty ? number.format(w.difficulty) : '—') + ' · ' + mode,
         number.format(work.submitted), number.format(work.accepted),
-        number.format(work.rejected) + ' · ' + percent(work.rejected, work.submitted)]) {
+        number.format(work.rejected) + ' · ' + percent(work.rejected, work.submitted),
+        w.last_accepted ? new Date(w.last_accepted).toLocaleTimeString() : '—',
+        number.format(w.ordinary_qualified || 0), number.format(w.published || 0), 'Unverified']) {
         element('td', value, row);
       }
       const cell = element('td', null, row);
@@ -75,7 +77,7 @@ function workerTable(workers) {
   }
 }
 
-function chart(id, series) {
+function chart(id, series, units = '', stamps = []) {
   const canvas = byID(id);
   const ratio = window.devicePixelRatio || 1;
   const width = Math.max(canvas.clientWidth, 1), height = canvas.clientHeight;
@@ -83,38 +85,70 @@ function chart(id, series) {
   canvas.height = height * ratio;
   const context = canvas.getContext('2d');
   context.scale(ratio, ratio);
+  const left = 48, right = width - 5, top = 9, bottom = height - 20;
+  if (right <= left || bottom <= top) return;
+  const ceiling = Math.max(...series.flatMap(item => item.values), 0.01);
+  context.font = '10px system-ui';
+  context.fillStyle = '#b7bec5';
   context.strokeStyle = '#3c444c';
-  for (const fraction of [0.25, 0.5, 0.75]) {
-    context.beginPath();
-    context.moveTo(0, height * fraction);
-    context.lineTo(width, height * fraction);
-    context.stroke();
+  context.textAlign = 'right';
+  for (const fraction of [0, 0.5, 1]) {
+    const y = bottom - (bottom - top) * fraction;
+    context.fillText(number.format(ceiling * fraction), left - 5, y + 3);
+    context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke();
+  }
+  context.textAlign = 'left';
+  if (stamps.length) {
+    const fmt = p => new Date(p * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    context.fillText(fmt(stamps[0]), left, height - 4);
+    context.textAlign = 'right';
+    context.fillText(fmt(stamps.at(-1)), right, height - 4);
   }
   for (const item of series) {
     if (item.values.length < 2) continue;
-    const ceiling = item.ceiling || Math.max(...item.values, 1);
-    context.beginPath();
-    context.lineWidth = 1.7;
-    context.strokeStyle = item.color;
+    context.beginPath(); context.lineWidth = 1.7; context.strokeStyle = item.color;
     item.values.forEach((v, i) => {
-      const x = i * (width - 4) / (item.values.length - 1) + 2;
-      const y = 4 + (height - 8) * (1 - v / ceiling);
-      if (i) context.lineTo(x, y);
-      else context.moveTo(x, y);
+      const x = left + i * (right - left) / (item.values.length - 1);
+      const y = bottom - (bottom - top) * v / ceiling;
+      if (i) context.lineTo(x, y); else context.moveTo(x, y);
     });
     context.stroke();
   }
 }
 
 function charts(history) {
-  chart('hashrate-chart', lanes.map((lane, i) => ({ color: lane.color, values: history.map(p => p.hashrate[i]) })));
+  const stamps = history.map(p => p.unix);
+  [['sha-chart',1e12],['scrypt-chart',1e9],['kawpow-chart',1e6]].forEach(([id,scale],i) =>
+    chart(id,[{color:lanes[i].color,values:history.map(p=>p.hashrate[i]/scale)}],'',stamps));
   const differences = field => history.slice(1).map((p, i) => Math.max(0, p[field] - history[i][field]));
-  const accepted = differences('accepted'), rejected = differences('rejected');
-  const ceiling = Math.max(...accepted, ...rejected, 1);
-  chart('shares-chart', [{ color: lanes[0].color, values: accepted, ceiling }, { color: lanes[2].color, values: rejected, ceiling }]);
-  const memory = history.map(p => p.rss_bytes);
-  chart('memory-chart', [{ color: lanes[1].color, values: memory }]);
-  if (memory.length) show('memory-trend', number.format(Math.max(...memory) / 1048576) + ' MiB sampled peak');
+  chart('shares-chart', [{ color: lanes[0].color, values: differences('accepted') },
+    { color: lanes[2].color, values:differences('rejected') }], 'shares', stamps.slice(1));
+  const memory = history.map(p => p.rss_bytes / 1048576);
+  chart('memory-chart', [{ color: lanes[1].color, values: memory }], 'MiB', stamps);
+  if (memory.length) show('memory-trend', number.format(Math.max(...memory)) + ' MiB sampled peak');
+}
+
+function activityTable(data) {
+  const root = byID('activity');
+  root.replaceChildren();
+  for (const item of data.activity || []) {
+    const row = element('tr', null, root);
+    const lane = lanes.find(l => l.wire === item.algorithm);
+    for (const value of [new Date(item.time).toLocaleTimeString(), item.worker, lane?.name || item.algorithm,
+      item.proof_difficulty ? number.format(item.proof_difficulty) : '—']) element('td',value,row);
+    const id = element('td', '', row);
+    const short = item.workshare || item.proof;
+    const code = element('code',short ? short.slice(0,12)+'…'+short.slice(-8):'—',id);
+    code.className='activity-id'; code.title=short || '';
+    element('td',item.outcome==='published'?'Published — awaiting confirmation':item.outcome,row);
+    element('td','Unverified',row);
+    element('td','Unverified',row);
+  }
+  if (!(data.activity || []).length) {
+    const empty=element('td','No ordinary workshares found yet.',element('tr',null,root));
+    empty.colSpan=8; empty.className='activity-empty';
+  }
+  show('activity-note',data.worker_history_evictions ? 'Some older worker attribution totals have aged out of the bounded history.' : '');
 }
 
 function render(data) {
@@ -136,7 +170,15 @@ function render(data) {
   const workers = data.workers || [];
   show('worker-count', workers.length + (workers.length === 1 ? ' worker' : ' workers'));
   workerTable(workers);
-  show('publication-mode', 'Publication: ' + data.publication_mode);
+  const modeLabel = data.publication_mode === 'off' ? 'Read-only • publication disabled' :
+    data.publication_mode === 'sustained' ? 'Sustained publication enabled' : 'Pilot publication enabled';
+  show('mode-badge', modeLabel);
+  byID('mode-badge').className = 'mode-badge ' + (data.publication_mode === 'sustained' ? 'sustained' : '');
+  show('publication-mode', modeLabel);
+  const endpoints = byID('endpoints');
+  endpoints.replaceChildren();
+  lanes.forEach((lane,i)=>element('span',lane.name+' · '+(data.stratum_endpoints?.[i] || 'disabled'),endpoints));
+  activityTable(data);
   const pub = byID('publication');
   pub.replaceChildren();
   const other = [];
@@ -153,7 +195,7 @@ function render(data) {
   show('other-publication', other.join(' · '));
   charts(data.history || []);
   const last = data.history?.at(-1);
-  show('updated', last ? 'Last sample ' + new Date(last.unix * 1000).toLocaleTimeString() : 'Awaiting telemetry');
+  show('updated', 'Last successful refresh ' + new Date().toLocaleTimeString() + (last ? ' · sample ' + new Date(last.unix * 1000).toLocaleTimeString() : ''));
 }
 
 async function refresh() {

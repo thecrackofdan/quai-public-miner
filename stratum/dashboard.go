@@ -10,13 +10,19 @@ import (
 
 // DashboardWorker contains only operator-facing accounting for an active worker.
 type DashboardWorker struct {
-	Name       string                  `json:"name"`
-	Algorithm  string                  `json:"algorithm"`
-	Mode       string                  `json:"mode"`
-	Sessions   int                     `json:"sessions"`
-	Difficulty float64                 `json:"difficulty,omitempty"`
-	Estimated  float64                 `json:"estimated_hashes_per_second,omitempty"`
-	Shares     ShareAccountingSnapshot `json:"shares"`
+	ConnectionStatus string                  `json:"connection_status"`
+	RewardStatus     string                  `json:"reward_status"`
+	Key              string                  `json:"-"`
+	LastAccepted     *time.Time              `json:"last_accepted,omitempty"`
+	Qualified        uint64                  `json:"ordinary_qualified"`
+	Published        uint64                  `json:"published"`
+	Name             string                  `json:"name"`
+	Algorithm        string                  `json:"algorithm"`
+	Mode             string                  `json:"mode"`
+	Sessions         int                     `json:"sessions"`
+	Difficulty       float64                 `json:"difficulty,omitempty"`
+	Estimated        float64                 `json:"estimated_hashes_per_second,omitempty"`
+	Shares           ShareAccountingSnapshot `json:"shares"`
 }
 
 type dashboardSession struct {
@@ -88,7 +94,12 @@ func (s *Server) DashboardAccounting(now time.Time) (map[string]ShareAccountingS
 			}
 			estimate = w.CumulativeWork * scale / elapsed
 		}
-		workers = append(workers, DashboardWorker{Name: sess.name, Algorithm: sess.algorithm,
+		var lastAccepted *time.Time
+		if !w.LastAcceptedAt.IsZero() {
+			at := w.LastAcceptedAt
+			lastAccepted = &at
+		}
+		workers = append(workers, DashboardWorker{ConnectionStatus: "connected", RewardStatus: "unverified", Key: sess.key, LastAccepted: lastAccepted, Name: sess.name, Algorithm: sess.algorithm,
 			Mode: sess.mode, Difficulty: difficulty, Estimated: estimate, Sessions: 1, Shares: w.ShareAccounting()})
 	}
 	sort.SliceStable(workers, func(i, j int) bool { return workers[i].Name < workers[j].Name })
