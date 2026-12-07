@@ -11,6 +11,7 @@ import (
 
 	"github.com/dominant-strategies/go-quai/common"
 	"github.com/dominant-strategies/go-quai/core"
+	"github.com/dominant-strategies/go-quai/core/types"
 	"github.com/dominant-strategies/go-quai/internal/dashboard"
 
 	"github.com/dominant-strategies/go-quai/stratum"
@@ -67,11 +68,18 @@ func dashboardSampler(b *miningBackend, p *publicPeers, s *stratum.Server, start
 		} else if phase == "inactive" {
 			phase = "waiting_for_verified_successor"
 		}
-		totals, workers := s.DashboardAccounting(now)
-		data := dashboard.Snapshot{Version: version, UptimeSeconds: int64(now.Sub(started).Seconds()),
+		totals, workers, historical := s.DashboardAccountingWithHistory(now)
+		data := dashboard.Snapshot{Version: version, ProcessID: os.Getpid(), UptimeSeconds: int64(now.Sub(started).Seconds()),
 			PeerCount: len(p.host.Network().Peers()), IssuanceReady: ready, LocalReady: local,
 			Status: phase, Publication: mode, Totals: totals, Workers: workers,
-			Endpoints: endpoints}
+			Endpoints: endpoints, HistoricalWorkers: historical}
+		// Observation only; independent mining authority remains in the full
+		// verified payout-specific job builder and dispatch guards.
+		for i, lane := range []types.PowID{types.SHA_BCH, types.Scrypt, types.Kawpow} {
+			if ready && endpoints[i] != "" {
+				_, data.TemplateReady[i] = b.ObserveMiningTemplate(lane)
+			}
+		}
 		if view != nil {
 			data.Frontier, data.Unresolved = &view.Frontier, view.pending
 		}
@@ -79,11 +87,19 @@ func dashboardSampler(b *miningBackend, p *publicPeers, s *stratum.Server, start
 		for _, w := range workers {
 			keys = append(keys, w.Key)
 		}
-		lanes, activity, attribution, evictions := b.pilot.DashboardSnapshot(keys)
+		historicalKeys := make([]string, 0, len(historical))
+		for _, w := range historical {
+			historicalKeys = append(historicalKeys, w.Key)
+		}
+		lanes, activity, attribution, evictions := b.pilot.DashboardSnapshot(keys, historicalKeys)
 		data.Outcomes, data.Activity, data.WorkerHistoryEvictions = lanes, activity, evictions
 		for i := range workers {
 			counts := attribution[workers[i].Key]
 			workers[i].Qualified, workers[i].Published = counts.Qualified, counts.Published
+		}
+		for i := range historical {
+			counts := attribution[historical[i].Key]
+			historical[i].Qualified, historical[i].Published = counts.Qualified, counts.Published
 		}
 		if raw, err := os.ReadFile("/proc/self/statm"); err == nil {
 			var virtual, resident uint64

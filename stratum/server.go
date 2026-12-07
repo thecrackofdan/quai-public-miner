@@ -72,15 +72,26 @@ const (
 
 // templateState tracks the last template sent for change detection
 type templateState struct {
-	sealHash       common.Hash // For sha256/scrypt: header seal hash
-	parentHash     common.Hash // For change detection (new block on donor chain)
-	height         uint64      // Block height
-	quaiHeight     uint64      // Quai chain height
-	quaiParentHash common.Hash // Quai chain parent hash (detects reorgs at same height)
+	sealHash        common.Hash // Legacy normalized seal or observed template revision
+	parentHash      common.Hash // For change detection (new block on donor chain)
+	height          uint64      // Block height
+	quaiHeight      uint64      // Quai chain height
+	quaiParentHash  common.Hash // Quai chain parent hash (detects reorgs at same height)
+	available       bool
+	heightChangedAt time.Time // Lane-local transition timing, under templateMu.
+	donorHeight     uint32
+	signedTime      uint32
+}
+
+// jobTrigger records scheduling context only; it is never work authority.
+type jobTrigger struct {
+	kind string
+	at   time.Time
 }
 
 // jobTask represents a task to send a job to a session
 type jobTask struct {
+	trigger  jobTrigger
 	timingID uint64
 	queuedAt time.Time // Includes Go monotonic clock; never sent as authority.
 	revision string    // Optional event identity for per-session deduplication.
@@ -163,7 +174,12 @@ func (p *jobWorkerPool) processTask(task jobTask) {
 		e.DurationNS = time.Since(task.queuedAt).Nanoseconds()
 	}
 	p.server.emitTiming(task.sess, e)
+	dispatched := time.Now()
 	sent, err := p.server.sendJobForRevision(task.sess, task.clean, task.revision, task.timingID)
+	if _, observed := p.server.backend.(MiningTemplateObserver); observed {
+		completed := time.Now()
+		p.server.logger.WithFields(jobDispatchObservation(task, dispatched, completed, sent, err)).Info("mining job dispatch completed")
+	}
 	if err != nil {
 		if task.revision != "" {
 			task.sess.eventMu.Lock()
@@ -173,9 +189,10 @@ func (p *jobWorkerPool) processTask(task jobTask) {
 			task.sess.eventMu.Unlock()
 			fmt.Printf("[P2P DISPATCH REJECTED] algo=%s session=%d trigger=%s error=%v\n", task.sess.chain, task.sess.id, task.revision, err)
 		}
+		user, worker := task.sess.workerIdentity()
 		p.server.logger.WithFields(log.Fields{
-			"user":   task.sess.user,
-			"worker": task.sess.workerName,
+			"user":   user,
+			"worker": worker,
 			"error":  err,
 		}).Debug("Worker pool: failed to send job")
 	} else if sent && task.revision != "" {
@@ -183,11 +200,35 @@ func (p *jobWorkerPool) processTask(task jobTask) {
 	}
 }
 
+// jobDispatchObservation measures monotonic queue/dispatch/trigger durations.
+// Completion is a local notification outcome, not miner receipt or credit.
+func jobDispatchObservation(task jobTask, dispatched, completed time.Time, sent bool, err error) log.Fields {
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	outcome := "not_sent"
+	if err != nil {
+		outcome = "failed"
+	} else if sent {
+		outcome = "notified"
+	}
+	return log.Fields{"session": task.sess.id, "chain": task.sess.chain, "trigger": task.trigger.kind,
+		"outcome": outcome, "error": err,
+		"queued_at":                 task.queuedAt.UTC().Format(time.RFC3339Nano),
+		"completed_at":              completed.UTC().Format(time.RFC3339Nano),
+		"queue_wait_ms":             ms(dispatched.Sub(task.queuedAt)),
+		"dispatch_to_completion_ms": ms(completed.Sub(dispatched)),
+		"trigger_to_completion_ms":  ms(completed.Sub(task.trigger.at))}
+}
+
 // submit queues a job task for a worker to process.
 // Returns true if the task was queued, false if the queue is full or pool is stopped.
-func (p *jobWorkerPool) submit(sess *session, clean bool) bool {
+func (p *jobWorkerPool) submit(sess *session, clean bool, triggers ...jobTrigger) bool {
+	task := jobTask{sess: sess, clean: clean}
+	if len(triggers) != 0 {
+		task.trigger = triggers[0]
+	}
 	if backend, ok := p.server.backend.(MiningRevisionBackend); ok {
-		revision := backend.MiningWorkRevision(powIDFromChain(sess.chain), common.HexToAddress(sess.user, p.server.backend.NodeLocation()))
+		user, _ := sess.workerIdentity()
+		revision := backend.MiningWorkRevision(powIDFromChain(sess.chain), common.HexToAddress(user, p.server.backend.NodeLocation()))
 		if revision == "" {
 			return true
 		}
@@ -196,17 +237,21 @@ func (p *jobWorkerPool) submit(sess *session, clean bool) bool {
 		if sess.eventRevision == revision {
 			return true
 		}
-		if !p.submitTask(jobTask{sess: sess, clean: clean, revision: revision}) {
+		task.revision = revision
+		if !p.submitTask(task) {
 			return false
 		}
 		sess.eventRevision = revision
 		return true
 	}
-	return p.submitTask(jobTask{sess: sess, clean: clean})
+	return p.submitTask(task)
 }
 
 func (p *jobWorkerPool) submitTask(task jobTask) bool {
 	task.queuedAt = time.Now()
+	if task.trigger.at.IsZero() {
+		task.trigger = jobTrigger{kind: "session_refresh", at: task.queuedAt}
+	}
 	if p.server.config.TimingDiagnostics {
 		task.timingID = p.server.timingTaskSeq.Add(1)
 	}
@@ -227,9 +272,10 @@ func (p *jobWorkerPool) submitTask(task jobTask) bool {
 		return false
 	default:
 		// Queue full - log and drop to prevent blocking
+		user, worker := sess.workerIdentity()
 		p.server.logger.WithFields(log.Fields{
-			"user":      sess.user,
-			"worker":    sess.workerName,
+			"user":      user,
+			"worker":    worker,
 			"queueSize": len(p.tasks),
 		}).Warn("Job worker pool queue full, dropping task")
 		return false
@@ -310,9 +356,7 @@ type Server struct {
 	// Key is BodyCacheKey (excludes coinbase), so all miners on same template share one body
 	pendingBodies *lru.Cache[common.Hash, *types.WorkObject]
 
-	lastSealHashChangeTime time.Time
-	lastHeightChangeTime   time.Time
-	lastUpdateTime         time.Time
+	lastUpdateTime time.Time // Legacy scheduling throttle, protected by templateMu.
 }
 
 // NewServer creates a new stratum server with the given configuration.
@@ -383,6 +427,7 @@ func (s *Server) Stats() *PoolStats {
 func (s *Server) registerSession(sess *session) {
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
+	sess.mu.Lock()
 	if s.config.DashboardAccounting {
 		mode := "workshare"
 		if sess.minerDifficulty != nil {
@@ -395,7 +440,11 @@ func (s *Server) registerSession(sess *session) {
 		if len(name) > 96 {
 			name = name[:96]
 		}
-		sess.dashboard = dashboardSession{key: key, mode: mode, name: name, algorithm: sess.chain}
+		if sess.dashboard.key != "" && sess.dashboard.key != key {
+			sess.dashboardAwaitingNotify = true
+		}
+		payout, ledger := dashboardPayout(sess.user)
+		sess.dashboard = dashboardSession{key: key, mode: mode, name: name, algorithm: sess.chain, payout: payout, ledger: ledger}
 	}
 	switch sess.chain {
 	case "sha256":
@@ -408,6 +457,7 @@ func (s *Server) registerSession(sess *session) {
 	// Record worker connection metrics
 	RecordWorkerConnected(sess.chain)
 	RecordWorkerOnline(sess.user, sess.workerName, sess.chain, true)
+	sess.mu.Unlock()
 	if s.config.DashboardAccounting {
 		active := make(map[string]bool)
 		for _, lane := range []map[*session]struct{}{s.sessionsSHA, s.sessionsScrypt, s.sessionsKawpow} {
@@ -548,7 +598,9 @@ func (s *Server) templatePollingLoop(algorithm string) {
 		case <-ticker.C:
 			changed, clean, isNewBlock, quaiParentChangedOnly := s.checkTemplateChanged(algorithm)
 			if changed {
+				s.templateMu.Lock()
 				s.lastUpdateTime = time.Now()
+				s.templateMu.Unlock()
 				s.broadcastJob(algorithm, clean, isNewBlock, quaiParentChangedOnly)
 			}
 		}
@@ -563,98 +615,119 @@ func (s *Server) templatePollingLoop(algorithm string) {
 //   - quaiParentChangedOnly: true if only quaiParentHash changed (reorg at same height), not quaiHeight
 func (s *Server) checkTemplateChanged(algorithm string) (bool, bool, bool, bool) {
 	powID := powIDFromChain(algorithm)
-
-	// Get pending header (using a dummy address since we just need to check for changes)
-	pending, err := s.backend.GetPendingHeader(types.PowID(powID), common.Address{}, []byte{}, 0)
-	if err != nil || pending == nil || pending.WorkObjectHeader() == nil {
-		return false, false, false, false
-	}
-
-	header := pending.WorkObjectHeader()
-	auxPow := header.AuxPow()
-	if auxPow == nil || auxPow.Header() == nil {
-		return false, false, false, false
-	}
-	pendingCopy := types.CopyWorkObjectHeader(pending.WorkObjectHeader())
-	pendingCopy.SetTime(0)
-	// Use AuxPow header's PrevBlock (donor chain parent) for change detection,
-	// not Quai's ParentHash. Miners need new work when the donor chain advances.
-	auxParentHash := auxPow.Header().PrevBlock()
-	newState := &templateState{
-		sealHash:       pendingCopy.SealHash(),
-		parentHash:     common.BytesToHash(auxParentHash[:]),
-		height:         header.NumberU64(),
-		quaiHeight:     pending.NumberU64(common.ZONE_CTX),
-		quaiParentHash: pending.ParentHash(common.ZONE_CTX),
+	observer, observed := s.backend.(MiningTemplateObserver)
+	var newState *templateState
+	if observed {
+		if o, ok := observer.ObserveMiningTemplate(types.PowID(powID)); ok {
+			newState = &templateState{sealHash: o.Revision, parentHash: o.DonorParent,
+				height: o.QuaiHeight, quaiHeight: o.QuaiHeight, quaiParentHash: o.QuaiParent,
+				available: true, donorHeight: o.DonorHeight, signedTime: o.SignedTime}
+		}
+	} else {
+		// Compatibility path for legacy backends with a dummy-header API.
+		pending, err := s.backend.GetPendingHeader(types.PowID(powID), common.Address{}, []byte{}, 0)
+		if err != nil || pending == nil || pending.WorkObjectHeader() == nil {
+			return false, false, false, false
+		}
+		header := pending.WorkObjectHeader()
+		auxPow := header.AuxPow()
+		if auxPow == nil || auxPow.Header() == nil {
+			return false, false, false, false
+		}
+		pendingCopy := types.CopyWorkObjectHeader(header)
+		pendingCopy.SetTime(0)
+		auxParentHash := auxPow.Header().PrevBlock()
+		newState = &templateState{sealHash: pendingCopy.SealHash(), parentHash: common.BytesToHash(auxParentHash[:]),
+			height: header.NumberU64(), quaiHeight: pending.NumberU64(common.ZONE_CTX),
+			quaiParentHash: pending.ParentHash(common.ZONE_CTX), available: true}
 	}
 
 	s.templateMu.Lock()
 	defer s.templateMu.Unlock()
-
-	var lastState *templateState
+	var slot **templateState
 	switch algorithm {
 	case "sha256":
-		lastState = s.lastTemplateSHA
-		s.lastTemplateSHA = newState
+		slot = &s.lastTemplateSHA
 	case "scrypt":
-		lastState = s.lastTemplateScrypt
-		s.lastTemplateScrypt = newState
+		slot = &s.lastTemplateScrypt
 	case "kawpow":
-		lastState = s.lastTemplateKawpow
-		s.lastTemplateKawpow = newState
-	}
-
-	// First template - no change to broadcast (miners get job on authorize)
-	if lastState == nil {
+		slot = &s.lastTemplateKawpow
+	default:
 		return false, false, false, false
 	}
-
-	if lastState.parentHash != newState.parentHash {
-		s.logger.WithFields(log.Fields{
-			"algo":      algorithm,
-			"oldHeight": lastState.height,
-			"newHeight": newState.height,
-		}).Info("New block detected")
-		return true, true, true, false // isNewBlock=true: parentHash changed
+	lastState := *slot
+	logTransition := func(reason string, broadcast bool) {
+		if !observed {
+			return
+		}
+		fields := log.Fields{"chain": algorithm, "transition": reason, "broadcast": broadcast,
+			"detected_at": time.Now().UTC().Format(time.RFC3339Nano)}
+		if newState != nil {
+			fields["quai_parent"], fields["quai_height"] = newState.quaiParentHash.Hex(), newState.quaiHeight
+			fields["donor_parent"], fields["donor_height"] = newState.parentHash.Hex(), newState.donorHeight
+			fields["template_revision"], fields["signed_time"] = newState.sealHash.Hex(), newState.signedTime
+		}
+		s.logger.WithFields(fields).Info("mining template transition")
 	}
 
-	// Check for Quai chain changes: either height or parent hash
-	// Height change = new block, parent hash change without height change = reorg at same height
+	if newState == nil {
+		// Keep prior identity for diagnostics but record unavailability once.
+		// Reappearance (even with unchanged parent) must wake workers.
+		if lastState != nil && lastState.available {
+			lastState.available = false
+			logTransition("unavailable", false)
+		}
+		return false, false, false, false
+	}
+	*slot = newState
+	if lastState == nil || !lastState.available {
+		if observed {
+			reason := "first_available"
+			if lastState != nil {
+				reason = "available_again"
+			}
+			logTransition(reason, true)
+			// No wallet or synthetic job needed. Existing authorized workers
+			// (including frequency/skip modes) get a fresh guarded job.
+			return true, true, true, false
+		}
+		return false, false, false, false
+	}
+	newState.heightChangedAt = lastState.heightChangedAt
+
+	if lastState.parentHash != newState.parentHash {
+		s.logger.WithFields(log.Fields{"algo": algorithm, "oldHeight": lastState.height, "newHeight": newState.height}).Info("New block detected")
+		logTransition("donor_parent", true)
+		return true, true, true, false
+	}
+
 	quaiHeightChanged := lastState.quaiHeight != newState.quaiHeight
 	quaiParentChanged := lastState.quaiParentHash != newState.quaiParentHash
 	if quaiHeightChanged || quaiParentChanged {
-		currentTime := time.Now()
-		clean := false
-		if currentTime.Sub(s.lastHeightChangeTime) < 3*time.Second {
-			clean = true
-		}
-		s.lastHeightChangeTime = time.Now()
+		now := time.Now()
+		clean := now.Sub(lastState.heightChangedAt) < 3*time.Second
+		newState.heightChangedAt = now
 		quaiParentChangedOnly := quaiParentChanged && !quaiHeightChanged
-		s.logger.WithFields(log.Fields{
-			"algo":                  algorithm,
-			"oldQuaiHeight":         lastState.quaiHeight,
-			"newQuaiHeight":         newState.quaiHeight,
-			"heightChanged":         quaiHeightChanged,
-			"parentHashChanged":     quaiParentChanged,
-			"quaiParentChangedOnly": quaiParentChangedOnly,
-		}).Info("Quai chain changed")
-		return true, clean, false, quaiParentChangedOnly // isNewBlock=false: only Quai chain changed (not donor chain)
-	}
-
-	if algorithm == "kawpow" && lastState.sealHash != newState.sealHash {
-		currentTime := time.Now()
-		if currentTime.Sub(s.lastHeightChangeTime) < 3*time.Second {
-			s.lastSealHashChangeTime = currentTime
-			return false, false, false, false
+		s.logger.WithFields(log.Fields{"algo": algorithm, "oldQuaiHeight": lastState.quaiHeight,
+			"newQuaiHeight": newState.quaiHeight, "heightChanged": quaiHeightChanged,
+			"parentHashChanged": quaiParentChanged, "quaiParentChangedOnly": quaiParentChangedOnly}).Info("Quai chain changed")
+		reason := "quai_height"
+		if quaiParentChangedOnly {
+			reason = "quai_parent"
 		}
-		s.lastSealHashChangeTime = currentTime
-		s.logger.WithFields(log.Fields{
-			"algo":   algorithm,
-			"height": newState.height,
-		}).Trace("Template updated (sealhash changed)")
-		return true, false, false, false
+		logTransition(reason, true)
+		return true, clean, false, quaiParentChangedOnly
 	}
 
+	if lastState.sealHash != newState.sealHash {
+		if algorithm == "kawpow" && time.Since(newState.heightChangedAt) >= 3*time.Second {
+			logTransition("same_parent_revision", true)
+			return true, false, false, false
+		}
+		// Preserve the existing ASIC parent-change policy; periodic renewal
+		// still supplies newer signed templates on the same parent.
+		logTransition("same_parent_revision", false)
+	}
 	return false, false, false, false
 }
 
@@ -673,6 +746,7 @@ func (s *Server) checkTemplateChanged(algorithm string) (bool, bool, bool, bool)
 //
 // Miners with skip=true receive every other Quai chain change, but always receive new blocks.
 func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, quaiParentChangedOnly bool) {
+	trigger := jobTrigger{kind: "template_transition", at: time.Now()}
 	// Note: isNewBlock=true means auxParentHash changed (donor chain new block)
 	// quaiParentChangedOnly=true means only Quai parent hash changed (not height) - typically a reorg
 	s.sessionsMu.RLock()
@@ -688,7 +762,10 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 	// Copy session list to avoid holding lock during broadcast
 	sessionList := make([]*session, 0, len(sessions))
 	for sess := range sessions {
-		if sess.authorized {
+		sess.mu.Lock()
+		authorized := sess.authorized
+		sess.mu.Unlock()
+		if authorized {
 			sessionList = append(sessionList, sess)
 		}
 	}
@@ -708,6 +785,10 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 
 	// Broadcast to all sessions via worker pool
 	for _, sess := range sessionList {
+		sess.mu.Lock()
+		customFreq, parentUpdate, skipBlocks, frequency := sess.hasCustomFreq, sess.parentUpdate, sess.skipBlocks, sess.jobFrequency
+		user, worker := sess.user, sess.workerName
+		sess.mu.Unlock()
 		// ASIC miner (sha256/scrypt) update logic:
 		// 1. isNewBlock=true (auxParentHash changed): ALWAYS send immediately to ALL miners
 		// 2. hasCustomFreq=true: Skip - they receive updates only via forceBroadcastStale timer
@@ -716,13 +797,13 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 			// AuxParentHash changes (isNewBlock=true) always go to ALL miners immediately
 			if !isNewBlock {
 				// Miner has explicit frequency - skip (they get updates via forceBroadcastStale)
-				if sess.hasCustomFreq {
+				if customFreq {
 					s.logger.WithFields(log.Fields{
 						"sid":                   sess.id,
-						"user":                  sess.user,
-						"worker":                sess.workerName,
+						"user":                  user,
+						"worker":                worker,
 						"algo":                  algorithm,
-						"freq":                  sess.jobFrequency.Seconds(),
+						"freq":                  frequency.Seconds(),
 						"quaiParentChangedOnly": quaiParentChangedOnly,
 					}).Debug("Skipping update for ASIC miner with custom freq - updates via forceBroadcastStale only")
 					continue
@@ -730,11 +811,11 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 				// No custom freq: check if this is a quaiParent-only change
 				// Default behavior: only send on quaiHeight changes
 				// With parentUpdate=true: also send on quaiParent changes
-				if quaiParentChangedOnly && !sess.parentUpdate {
+				if quaiParentChangedOnly && !parentUpdate {
 					s.logger.WithFields(log.Fields{
 						"sid":    sess.id,
-						"user":   sess.user,
-						"worker": sess.workerName,
+						"user":   user,
+						"worker": worker,
 						"algo":   algorithm,
 					}).Debug("Skipping Quai parent-only update for ASIC miner (parentupdate not enabled)")
 					continue
@@ -744,7 +825,7 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 
 		// Handle skip blocks mode - skip every other Quai chain change,
 		// but always send new blocks (donor chain parentHash changes)
-		if sess.skipBlocks && !isNewBlock {
+		if skipBlocks && !isNewBlock {
 			sess.mu.Lock()
 			sess.skipBlockCounter++
 			counter := sess.skipBlockCounter
@@ -755,20 +836,20 @@ func (s *Server) broadcastJob(algorithm string, clean bool, isNewBlock bool, qua
 			if shouldSkip {
 				s.logger.WithFields(log.Fields{
 					"sid":     sess.id,
-					"user":    sess.user,
-					"worker":  sess.workerName,
+					"user":    user,
+					"worker":  worker,
 					"counter": counter,
 				}).Debug("Skipping Quai chain change for miner (skip=true mode)")
 				continue
 			}
 			s.logger.WithFields(log.Fields{
 				"sid":     sess.id,
-				"user":    sess.user,
-				"worker":  sess.workerName,
+				"user":    user,
+				"worker":  worker,
 				"counter": counter,
 			}).Debug("Sending Quai chain change to miner (skip=true mode)")
 		}
-		s.jobPool.submit(sess, clean)
+		s.jobPool.submit(sess, clean, trigger)
 	}
 }
 
@@ -826,10 +907,11 @@ func (s *Server) forceBroadcastStale(algorithm string) {
 	now := time.Now()
 
 	for _, sess := range sessionsCopy {
+		sess.mu.Lock()
 		if !sess.authorized {
+			sess.mu.Unlock()
 			continue
 		}
-		sess.mu.Lock()
 		timeSinceLastJob := now.Sub(sess.lastJobSent)
 		timeSinceLastShare := now.Sub(sess.lastShareTime)
 		threshold := sess.jobFrequency
@@ -861,10 +943,11 @@ func (s *Server) forceBroadcastStale(algorithm string) {
 
 	// Close connections that have been idle too long (no shares in 10 minutes)
 	for _, sess := range livenessTimeoutSessions {
+		user, worker := sess.workerIdentity()
 		s.logger.WithFields(log.Fields{
 			"sid":    sess.id,
-			"user":   sess.user,
-			"worker": sess.workerName,
+			"user":   user,
+			"worker": worker,
 			"algo":   algorithm,
 		}).Warn("Closing connection due to liveness timeout (no share in 10 minutes)")
 		sess.conn.Close() // This will cause handleConn to exit and clean up
@@ -921,16 +1004,26 @@ func (s *Server) forceBroadcastStale(algorithm string) {
 
 	// Broadcast with clean=true to stale sessions via worker pool
 	for _, sess := range staleSessions {
-		// Dont force update if the last update happened less than 5 secs ago
-		if now.Sub(s.lastUpdateTime) < 5*time.Second && !sess.hasCustomFreq {
-			continue
+		sess.mu.Lock()
+		customFreq := sess.hasCustomFreq
+		sess.mu.Unlock()
+		// For standalone observed templates, a broadcast is only an enqueue:
+		// it can skip this session or fail its guard. Never suppress the
+		// per-session periodic fallback merely because another poll fired.
+		if _, observed := s.backend.(MiningTemplateObserver); !observed {
+			s.templateMu.RLock()
+			lastUpdate := s.lastUpdateTime
+			s.templateMu.RUnlock()
+			if now.Sub(lastUpdate) < 5*time.Second && !customFreq {
+				continue
+			}
 		}
-		if difficultyChanged[sess] || sess.hasCustomFreq {
+		if difficultyChanged[sess] || customFreq {
 			// Explicit session settings need a fresh notification even when registered
 			// provider work is unchanged. Construction reuses the cached registration.
-			s.jobPool.submitTask(jobTask{sess: sess, clean: true})
+			s.jobPool.submitTask(jobTask{sess: sess, clean: true, trigger: jobTrigger{kind: "periodic_renewal", at: now}})
 		} else {
-			s.jobPool.submit(sess, true)
+			s.jobPool.submit(sess, true, jobTrigger{kind: "periodic_renewal", at: now})
 		}
 	}
 }
@@ -1229,27 +1322,28 @@ func (s *Server) adjustVarDiff(sess *session, workshareStratumDiff float64, shar
 }
 
 type session struct {
-	dashboard        dashboardSession // Protected by Server.sessionsMu.
-	responseWriter   *responseWriter
-	responseSink     *responseRecorder
-	activeTimingTask uint64 // Protected by jobSendMu.
-	lastSHAJob       *job   // Last successful SHA notification; protected by jobSendMu, not timing state.
-	timing           notificationTiming
-	eventMu          sync.Mutex // Only protects event enqueue identity, never network I/O.
-	eventRevision    string
-	id               uint64 // unique session ID for log correlation
-	conn             net.Conn
-	enc              *json.Encoder
-	dec              *json.Decoder
-	encMu            sync.Mutex // protects enc writes (broadcasts + responses can race)
-	authorized       bool
-	authCount        int    // number of mining.authorize requests received
-	user             string // payout address
-	workerName       string // worker name (from user.workerName format)
-	chain            string // sha256|scrypt
-	job              *job
-	kawJob           *kawpowJob // kawpow-specific job data
-	xnonce1          []byte
+	dashboard               dashboardSession // Protected by Server.sessionsMu.
+	dashboardAwaitingNotify bool             // Protected by mu; display-only identity transition fence.
+	responseWriter          *responseWriter
+	responseSink            *responseRecorder
+	activeTimingTask        uint64 // Protected by jobSendMu.
+	lastSHAJob              *job   // Last successful SHA notification; protected by jobSendMu, not timing state.
+	timing                  notificationTiming
+	eventMu                 sync.Mutex // Only protects event enqueue identity, never network I/O.
+	eventRevision           string
+	id                      uint64 // unique session ID for log correlation
+	conn                    net.Conn
+	enc                     *json.Encoder
+	dec                     *json.Decoder
+	encMu                   sync.Mutex // protects enc writes (broadcasts + responses can race)
+	authorized              bool
+	authCount               int    // number of mining.authorize requests received
+	user                    string // payout address
+	workerName              string // worker name (from user.workerName format)
+	chain                   string // sha256|scrypt
+	job                     *job
+	kawJob                  *kawpowJob // kawpow-specific job data
+	xnonce1                 []byte
 	// vardiff state (per-connection)
 	difficulty         float64 // workshare stratum difficulty
 	lastSentDifficulty float64 // last difficulty actually sent to miner (to avoid redundant set_difficulty)
@@ -1675,10 +1769,12 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 				return
 			}
 			// Track old worker name to handle re-authorization
+			sess.mu.Lock()
 			oldUser, oldWorkerName := sess.user, sess.workerName
 			wasAuthorized := sess.authorized
+			sess.mu.Unlock()
 
-			newUser, newWorkerName := sess.user, sess.workerName
+			newUser, newWorkerName := "", ""
 			if len(req.Params) >= 1 {
 				if u, ok := req.Params[0].(string); ok {
 					// Parse username format: address.workername
@@ -1688,17 +1784,16 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 					newUser, newWorkerName = parseUsername(u)
 				}
 			}
-			// Validate that the address is internal (belongs to this zone)
-			// before changing the session, so a rejected authorize keeps the
-			// previous payout address
+			// Require an exact nonzero hexadecimal payout in this zone before
+			// changing the session. HexToAddress alone can pad or truncate input.
 			address := common.HexToAddress(newUser, s.backend.NodeLocation())
-			if _, err := address.InternalAddress(); err != nil {
+			if _, err := address.InternalAddress(); err != nil || !common.IsHexAddress(newUser) || address.Equal(common.Zero) {
 				s.logger.WithFields(log.Fields{
 					"sid":   sess.id,
 					"user":  newUser,
 					"error": err,
-				}).Warn("miner address is not internal to this zone")
-				if err := sess.sendJSON(stratumResp{ID: req.ID, Result: false, Error: "address is not internal to this zone"}); err != nil {
+				}).Warn("invalid miner payout address")
+				if err := sess.sendJSON(stratumResp{ID: req.ID, Result: false, Error: "require a nonzero hexadecimal payout address in this zone"}); err != nil {
 					s.logger.WithFields(log.Fields{"error": err, "worker": newUser + "." + newWorkerName}).Error("failed to send mining.authorize rejection")
 					sess.conn.Close()
 					return
@@ -1707,9 +1802,11 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 			}
 			// Parse password for optional difficulty, frequency, skip, and parentupdate settings
 			// Format: d=<difficulty>,frequency=<seconds>,skip=<true|false>,parentupdate=<true|false>
+			sess.mu.Lock()
 			newDifficulty := sess.minerDifficulty
 			newFrequency := time.Duration(0)
 			newSkipBlocks, newLock, newParentUpdate := sess.skipBlocks, sess.lock, sess.parentUpdate
+			sess.mu.Unlock()
 			if len(req.Params) >= 2 {
 				if p, ok := req.Params[1].(string); ok {
 					var err error
@@ -1729,13 +1826,18 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 					}
 				}
 			}
+			// Serialize identity changes with the actual issued-job writer.
+			// Poll and renewal can enqueue concurrently, but they must not
+			// construct or notify a job across a payout reauthorization.
+			sess.jobSendMu.Lock()
+			if wasAuthorized && (!strings.EqualFold(oldUser, newUser) || oldWorkerName != newWorkerName) {
+				// A new identity must not inherit non-clean SHA continuation.
+				sess.lastSHAJob = nil
+			}
+			sess.mu.Lock()
 			sess.user, sess.workerName = newUser, newWorkerName
 			sess.minerDifficulty = newDifficulty
 			sess.skipBlocks, sess.lock, sess.parentUpdate = newSkipBlocks, newLock, newParentUpdate
-			// If re-authorizing with different worker name, disconnect old worker first
-			if wasAuthorized && (!strings.EqualFold(oldUser, sess.user) || oldWorkerName != sess.workerName) {
-				s.stats.WorkerDisconnected(oldUser, oldWorkerName, sess.chain)
-			}
 			if sess.minerDifficulty != nil && *sess.minerDifficulty < minShaDiff && sess.chain == "sha256" {
 				minShaDiff_ := minShaDiff
 				sess.minerDifficulty = &minShaDiff_
@@ -1772,8 +1874,14 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 			}
 			// Algorithm is determined by which port the miner connected to (set in handleConn)
 			sess.authorized = true
-			s.registerSession(sess)                                         // Register for broadcasts
-			s.stats.WorkerConnected(sess.user, sess.workerName, sess.chain) // Track worker in stats
+			sess.mu.Unlock()
+			// Keep accounting keyed by the old identity until it is disconnected.
+			if wasAuthorized && (!strings.EqualFold(oldUser, newUser) || oldWorkerName != newWorkerName) {
+				s.stats.WorkerDisconnected(oldUser, oldWorkerName, sess.chain)
+			}
+			s.registerSession(sess)                                     // Register for broadcasts
+			s.stats.WorkerConnected(newUser, newWorkerName, sess.chain) // Track worker in stats
+			sess.mu.Lock()
 			logFields := log.Fields{
 				"sid":          sess.id,
 				"user":         sess.user,
@@ -1795,9 +1903,12 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 			if sess.parentUpdate {
 				logFields["parentUpdate"] = true
 			}
+			sess.mu.Unlock()
 			s.logger.WithFields(logFields).Info("miner authorized")
-			if err := sess.sendJSON(stratumResp{ID: req.ID, Result: true, Error: nil}); err != nil {
-				s.logger.WithFields(log.Fields{"error": err, "worker": sess.user + "." + sess.workerName}).Error("failed to send mining.authorize success")
+			authErr := sess.sendJSON(stratumResp{ID: req.ID, Result: true, Error: nil})
+			sess.jobSendMu.Unlock()
+			if authErr != nil {
+				s.logger.WithFields(log.Fields{"error": authErr, "worker": newUser + "." + newWorkerName}).Error("failed to send mining.authorize success")
 				sess.conn.Close()
 				return
 			}
@@ -2059,6 +2170,14 @@ func (s *Server) handleConn(c net.Conn, algorithm string) {
 	}
 }
 
+// workerIdentity snapshots mutable authorization labels for asynchronous
+// schedulers. The immutable job remains protected by jobSendMu.
+func (sess *session) workerIdentity() (string, string) {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.user, sess.workerName
+}
+
 // sendJobAndNotify creates a new job, sets miner difficulty using SHA workshare diff,
 // and sends set_difficulty followed by mining.notify.
 // The clean parameter indicates whether the miner should abandon current work (new block).
@@ -2260,16 +2379,33 @@ func (s *Server) sendJobAndNotifyLocked(sess *session, clean bool) error {
 	if powIDFromChain(sess.chain) == types.SHA_BCH || powIDFromChain(sess.chain) == types.Scrypt {
 		sess.lastSHAJob = j
 	}
-	s.logger.WithFields(log.Fields{"jobID": j.id, "session": sess.id, "chain": sess.chain,
+	fields := log.Fields{"jobID": j.id, "session": sess.id, "chain": sess.chain,
 		"parent": j.pending.ParentHash(common.ZONE_CTX).Hex(), "seal": j.pending.SealHash().Hex(),
 		"clean": clean, "notify_completed_at": time.Now().UTC().Format(time.RFC3339Nano),
 		"prepare_notify_ms": float64(time.Since(started)) / float64(time.Millisecond),
 		"pending_snapshot":  j.pendingSnapshot.JSON(),
-	}).Info("mining notification sent")
+	}
+	if j.issued != nil {
+		addIssuedNotificationObservation(fields, j.pending, j.issued)
+	}
+	s.logger.WithFields(fields).Info("mining notification sent")
 	sess.mu.Lock()
+	sess.dashboardAwaitingNotify = false
 	sess.lastJobSent = time.Now()
 	sess.mu.Unlock()
 	return nil
+}
+
+// addIssuedNotificationObservation reports the immutable issued inputs; none
+// of these log fields are subsequently used to authorize a share.
+func addIssuedNotificationObservation(fields log.Fields, work *types.WorkObject, issued *issuedShare) {
+	fields["payout"] = issued.payout.Hex()
+	fields["issued_difficulty"] = issued.difficulty
+	if aux := work.AuxPow(); aux != nil {
+		signed := aux.ConvertToTemplate().SignatureTime()
+		fields["signed_time"] = signed
+		fields["signed_template_age_ms"] = float64(time.Since(time.Unix(int64(signed), 0))) / float64(time.Millisecond)
+	}
 }
 
 // sendKawpowJob creates and sends a kawpow-specific job to the miner.
@@ -2489,13 +2625,18 @@ func (s *Server) sendKawpowJob(sess *session, clean bool) error {
 		sess.mu.Unlock()
 	}
 
-	s.logger.WithFields(log.Fields{"jobID": jobID, "session": sess.id, "chain": sess.chain,
+	fields := log.Fields{"jobID": jobID, "session": sess.id, "chain": sess.chain,
 		"parent": pending.ParentHash(common.ZONE_CTX).Hex(), "seal": pending.SealHash().Hex(),
 		"clean": clean, "notify_completed_at": time.Now().UTC().Format(time.RFC3339Nano),
 		"prepare_notify_ms": float64(time.Since(started)) / float64(time.Millisecond),
 		"pending_snapshot":  miningmetrics.Capture(pending).JSON(),
-	}).Info("mining notification sent")
+	}
+	if kawJob.issued != nil {
+		addIssuedNotificationObservation(fields, pending, kawJob.issued)
+	}
+	s.logger.WithFields(fields).Info("mining notification sent")
 	sess.mu.Lock()
+	sess.dashboardAwaitingNotify = false
 	sess.lastJobSent = time.Now()
 	sess.mu.Unlock()
 	return nil

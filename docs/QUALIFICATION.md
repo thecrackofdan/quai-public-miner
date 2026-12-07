@@ -1,54 +1,75 @@
 # Qualification and limits
 
-The qualified **mining reference** is the standalone bounded-settlement executable with SHA-256 `7a53b01892c4bc802fe9613ddeee573080dee821ebb282c7cc40dd465bc364d6`. The release executable rebuilds its mining path from a clean source closure and adds the local dashboard and operator tooling. The dashboard-enabled reference subsequently completed its own two-hour live qualification (below). The final presentation-only rebuild has a different checksum and has not itself undergone a live soak.
+## v0.1.0-beta.2 prerelease
 
-| Hardware result | Submitted | Accepted | Rejected | Rejection rate |
-|---|---:|---:|---:|---:|
-| Two-hour reference | 899 | 875 | 24 | 2.6696% |
-| 12-hour sustained qualification | 5,611 | 5,432 | 179 | 3.1902% |
-| 12-hour SHA-BCH | 2,348 | 2,255 | 93 | 3.9608% |
-| 12-hour Scrypt | 2,337 | 2,260 | 77 | 3.2948% |
-| 12-hour KawPoW | 926 | 917 | 9 | 0.9719% |
+The exact qualified Linux amd64 executable SHA-256 is:
 
-Across the 12 hours there were 178 authorization stales (14.8333 per hour) and one duplicate. The workers followed their assigned difficulty modes and the frontier continued progressing. Mean process CPU was 2.77% of one core. RSS started at 680,040 KiB, peaked at 746,604 KiB and ended at 719,124 KiB. The final four hours fluctuated rather than showing sustained growth in that window. This does not establish an indefinite RSS plateau. The dashboard's resource overhead is not included in those figures.
+```text
+b66d7f5805284898e0014e4fed864887d5a3b5896de6a41031dd9a289f47b1d4
+```
 
-In this window, 37 distinct ordinary workshares qualified, 36 were handed to local GossipSub (19 SHA-BCH and 17 Scrypt), and one SHA-BCH proof was withheld at eligibility. KawPoW had no ordinary qualifying proof in that window and withheld five full-block-class proofs. The operator has observed wallet rewards for SHA-BCH, Scrypt and KawPoW across operation. These observations are not per-proof payout attribution for this window. Local handoff never implies acceptance by a remote node, inclusion or payment.
+On December 7, 2026, the corrected integrated candidate completed a
+7,200-second five-worker hardware measurement with SHA-BCH, Scrypt and
+KawPoW simultaneously mining to individual QUAI and Qi payout identities.
+Live foreground startup selected an automatic compatible anchor without
+manual Prime hash entry or a global startup payout address. All five
+workers used the standard mining ports.
 
-The miner does not expose exact counts or latency for shares saved by the bounded settlement wait. Final stale predicates are recorded. Report reproducible rates alongside work credited per hour, worker modes and measurement length. Avoid extrapolating profitability or counterfactual rewards from these measurements.
-
-
-## Dashboard-enabled release qualification
-
-The dashboard and discovery-resilience executable, SHA-256
-`dbad569c2a7a69897ea840934cb476de2266433592b2f7ec4ceef28016ffcbc6`,
-completed a December 6 two-hour sustained hardware qualification with five
-workers. The final release rebuild changes only the embedded dashboard
-presentation, not its mining or accounting logic.
-
-| Metric | Two-hour dashboard-enabled run |
+| Metric | Integrated run |
 |---|---:|
-| Submitted | 934 |
-| Accepted | 897 |
-| Rejected | 37 |
-| Gross rejection | 3.9615% |
-| Authorization stales per hour | 18.5 |
-| SHA-BCH rejection | 5.00% |
-| Scrypt rejection | 4.70% |
-| KawPoW rejection | 0.00% |
-| CPU, mean percent of one core | 2.64% |
-| RSS start / peak / end, KiB | 470,948 / 585,908 / 585,908 |
+| Dashboard observations with all expected workers and payouts | 121/121 |
+| Submitted / accepted / authorization stales | 1077 / 1049 / 28 |
+| Rejection rate | 2.5998% |
+| Wrong-payout accepts | 0 |
+| Unmatched or mismatched accepted notifications | 0 |
+| Ordinary qualified workshares / local P2P handoffs | 13 / 13 |
+| Exact wire payout, ledger and dashboard matches | 13/13 |
+| SHA-BCH QUAI | 6 |
+| Scrypt QUAI | 1 |
+| Scrypt Qi | 4 |
+| KawPoW QUAI | 2 |
+| Median CPU (% of one core) | 2.84% |
+| Median / maximum sampled RSS | 565.68 / 601.45 MiB |
+| Median connected peers | 48 |
 
-All rejects were classified: 31 final parent-displacement refusals, five
-initial template-freshness refusals and one final verification-fence
-refusal. The run maintained frontier progression, with no difficulty-mode
-deviations or logged notification write failures. Local-credit fencing
-totaled 178.824 seconds (2.484%); issuance fencing 212.866 seconds (2.956%).
-Five ordinary proofs qualified and all five were handed to local GossipSub
-(two SHA-BCH, three Scrypt). The activity feed matched all five exact proof
-and worker identities. All 121 sampled worker/fleet accounting snapshots
-reconciled. No claim of per-proof canonical inclusion or wallet payment is
-made. The persistent cache enabled startup despite unavailable released
-bootstrap endpoints. Dashboard and cache overhead were not isolated in an
-otherwise identical workload; the measured CPU and RSS are whole-process
-values, not an incremental observer cost. These short qualification windows
-do not establish indefinite memory bounds or universal rejection rates.
+The operator independently confirmed actual QUAI and Qi wallet rewards
+during the measurement. This is not an assertion of per-proof canonical
+inclusion or payment; the client itself does not verify wallet receipts.
+
+The full public Go test and race suites passed, including available archived
+frontier, settlement, polling and mixed-payout regressions. Tests requiring
+omitted private coordinator dependencies or private stock protocol mocks
+cannot run unchanged against the public closure; public guard-model
+substitutes and archived replay were used where applicable. The capture
+archive is optional and not required to install or run the miner.
+
+**Outstanding live qualification:** the operator elected to publish beta.2
+as a prerelease after the completed two-hour run. Public-download clean
+installation and automatic startup from fresh public state, live managed
+background launcher operation and a twelve-hour stability measurement on
+the laptop remain pending. Offline launcher and loopback tests are not
+substitutes for those live gates.
+
+## Historical comparison
+
+| Two-hour run | Submitted | Accepted | Rejected | Rejection rate |
+|---|---:|---:|---:|---:|
+| December 6 dashboard-enabled reference (five workers) | 934 | 897 | 37 | 3.9615% |
+| December 7 original mixed-ledger reference (four ASICs) | 851 | 793 | 58 | 6.8155% |
+| December 7 isolated payout-independent polling (four ASICs) | 794 | 778 | 16 | 2.0151% |
+| December 7 integrated beta.2 (five workers) | 1077 | 1049 | 28 | 2.5998% |
+
+The isolated polling run had 779 exact accepted-log records, versus 778
+dashboard accepts: one accepted SHA-BCH share arrived after the final
+cached dashboard sample but before the frozen byte boundary. The integrated
+run's accepted-log and dashboard counts both equal 1049. Dashboard samples
+are asynchronous; exact per-share log credit is not summed with cumulative
+dashboard estimates. Worker configurations and network conditions differ,
+so gross rejection rates alone do not establish causal performance changes.
+
+Earlier twelve-hour bounded-settlement reference: 5611 submissions, 5432
+accepted, 179 rejected (178 authorization stales and one duplicate);
+mean CPU 2.77% of one core, RSS start/peak/end 680040/746604/719124 KiB.
+These historical measurements do not qualify the integrated executable or
+prove indefinite memory stability. No reward estimates are inferred from
+local handoffs or historical acceptance rates.

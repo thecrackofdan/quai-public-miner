@@ -40,6 +40,9 @@ type Point struct {
 }
 
 type Snapshot struct {
+	TemplateReady          [3]bool                                    `json:"template_ready"`
+	ProcessID              int                                        `json:"process_id"`
+	HistoricalWorkers      []stratum.DashboardWorker                  `json:"historical_workers,omitempty"`
 	Endpoints              [3]string                                  `json:"stratum_endpoints"`
 	Activity               []stockpilot.Activity                      `json:"activity"`
 	WorkerHistoryEvictions uint64                                     `json:"worker_history_evictions"`
@@ -97,6 +100,12 @@ func (d *dashboard) sample(data Snapshot, now time.Time) {
 }
 
 func (d *dashboard) serve(w http.ResponseWriter, r *http.Request) {
+	d.serveMode(w, r, false)
+}
+func (d *dashboard) serveAPI(w http.ResponseWriter, r *http.Request) {
+	d.serveMode(w, r, true)
+}
+func (d *dashboard) serveMode(w http.ResponseWriter, r *http.Request, apiOnly bool) {
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
@@ -113,6 +122,10 @@ func (d *dashboard) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+	if apiOnly && r.URL.Path != "/api/v1/telemetry" {
+		http.NotFound(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/api/v1/telemetry":
 		if data := d.body.Load(); data != nil {
@@ -138,33 +151,63 @@ func (d *dashboard) serve(w http.ResponseWriter, r *http.Request) {
 // Start accepts explicit loopback IPs. A blank address disables both the
 // listener and sampler. Its returned cleanup function is idempotent.
 func Start(address string, read func() Snapshot) (string, func(), error) {
+	addr, _, stop, err := StartWithAPI(address, "", read)
+	return addr, stop, err
+}
+
+// StartWithAPI serves a single immutable telemetry sampler on up to two
+// explicit loopback listeners. The API port exposes only the telemetry route.
+func StartWithAPI(address, apiAddress string, read func() Snapshot) (string, string, func(), error) {
 	noop := func() {}
-	if address == "" {
-		return "", noop, nil
-	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return "", noop, errors.New("dashboard listener requires an explicit loopback IP and port")
-	}
-	ln, err := net.Listen("tcp", address)
-	if err != nil {
-		return "", noop, err
+	if address == "" && apiAddress == "" {
+		return "", "", noop, nil
 	}
 	d := &dashboard{}
-	srv := &http.Server{Handler: http.HandlerFunc(d.serve), ReadHeaderTimeout: 2 * time.Second,
-		ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second,
-		MaxHeaderBytes: 8 << 10}
-	stop, sampled, served := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(served)
-		if err := srv.Serve(netutil.LimitListener(ln, 16)); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("local dashboard HTTP stopped: %v", err)
+	var listeners []net.Listener
+	var servers []*http.Server
+	var addresses [2]string
+	for i, endpoint := range []string{address, apiAddress} {
+		if endpoint == "" {
+			continue
 		}
-	}()
+		host, _, err := net.SplitHostPort(endpoint)
+		if err == nil && !net.ParseIP(host).IsLoopback() {
+			err = errors.New("management listener requires an explicit loopback IP and port")
+		}
+		var ln net.Listener
+		if err == nil {
+			ln, err = net.Listen("tcp", endpoint)
+		}
+		if err != nil {
+			for _, l := range listeners {
+				l.Close()
+			}
+			return "", "", noop, err
+		}
+		handler := d.serve
+		if i == 1 {
+			handler = d.serveAPI
+		}
+		addresses[i] = ln.Addr().String()
+		listeners = append(listeners, ln)
+		servers = append(servers, &http.Server{Handler: http.HandlerFunc(handler), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10})
+	}
+	var served sync.WaitGroup
+	for i, srv := range servers {
+		ln := listeners[i]
+		served.Add(1)
+		go func() {
+			defer served.Done()
+			if err := srv.Serve(netutil.LimitListener(ln, 16)); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("local management HTTP stopped: %v", err)
+			}
+		}()
+	}
+	stop, sampled := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(sampled)
 		defer func() {
-			if failure := recover(); failure != nil {
+			if recover() != nil {
 				log.Print("local dashboard sampler stopped after an internal error")
 			}
 		}()
@@ -177,18 +220,18 @@ func Start(address string, read func() Snapshot) (string, func(), error) {
 				d.sample(read(), now)
 			case <-stop:
 				return
-			case <-served:
-				return
 			}
 		}
 	}()
 	var once sync.Once
-	return ln.Addr().String(), func() {
+	return addresses[0], addresses[1], func() {
 		once.Do(func() {
 			close(stop)
-			_ = srv.Close()
-			_ = ln.Close()
-			<-served
+			for i, srv := range servers {
+				_ = srv.Close()
+				_ = listeners[i].Close()
+			}
+			served.Wait()
 			<-sampled
 		})
 	}, nil

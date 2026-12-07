@@ -49,10 +49,19 @@ func (p *publicPeers) frontierFetch(ctx context.Context, axis int, hash common.H
 }
 
 func (p *publicPeers) reviewedKnot(ctx context.Context, height uint64, hash common.Hash) (*types.WorkObject, error) {
+	return verifiedKnotOrigin(ctx, height, hash, p.sources(zone), p.frontierBlock, time.Now)
+}
+
+func verifiedKnotOrigin(ctx context.Context, height uint64, hash common.Hash, sources []peer.ID, fetch func(context.Context, peer.ID, int, common.Hash) (*types.WorkObject, error), now func() time.Time) (*types.WorkObject, error) {
 	var first *types.WorkObject
-	for _, id := range p.sources(zone) {
+	seen := make(map[peer.ID]bool, len(sources))
+	for _, id := range sources {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		w, err := getExact(ctx, func(ctx context.Context, axis int, h common.Hash, _ uint64) (*types.WorkObject, error) {
-			return p.frontierBlock(ctx, id, axis, h)
+			return fetch(ctx, id, axis, h)
 		}, 2, hash, height)
 		if err != nil {
 			continue
@@ -61,13 +70,12 @@ func (p *publicPeers) reviewedKnot(ctx context.Context, height uint64, hash comm
 			first = w
 			continue
 		}
-		if first.SealHash() != w.SealHash() || first.UncleHash() != types.CalcUncleHash(first.Uncles()) ||
-			w.UncleHash() != types.CalcUncleHash(w.Uncles()) {
+		if first.SealHash() != w.SealHash() || first.UncleHash() != types.CalcUncleHash(first.Uncles()) || w.UncleHash() != types.CalcUncleHash(w.Uncles()) {
 			return nil, errors.New("reviewed Prime knot has inconsistent origin evidence")
 		}
 		stamp := time.Unix(int64(w.Time()), 0)
-		now := time.Now()
-		if stamp.After(now.Add(15*time.Second)) || now.Sub(stamp) > 5*time.Minute {
+		t := now()
+		if stamp.After(t.Add(15*time.Second)) || t.Sub(stamp) > 5*time.Minute {
 			return nil, errors.New("reviewed Prime knot outside startup freshness window")
 		}
 		return first, nil
@@ -125,12 +133,22 @@ func (p *publicPeers) pollFrontier(ctx context.Context, height uint64) (*types.W
 	return nil, errors.New("no stock peer supplied the requested Zone successor")
 }
 
+type reviewedFrontierError struct {
+	cause  error
+	height uint64
+	hash   common.Hash
+}
+
+func (e *reviewedFrontierError) Error() string {
+	return fmt.Sprintf("reviewed frontier required: Zone height=%d hash=%s: %v", e.height, e.hash, e.cause)
+}
+func (e *reviewedFrontierError) Unwrap() error { return e.cause }
 func frontierRecoveryRequired(w *types.WorkObject, err error) error {
-	return fmt.Errorf("reviewed frontier required: Zone height=%d hash=%s: %w", w.NumberU64(2), w.Hash(), err)
+	return &reviewedFrontierError{cause: err, height: w.NumberU64(2), hash: w.Hash()}
 }
 
 func hardFrontierLimit(err error) bool {
-	return errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity)
+	return errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity) || errors.Is(err, errFrontierRepresentation)
 }
 
 func (p *publicPeers) frontierRange(ctx context.Context, f *publicFrontier, tip *types.WorkObject) (*types.WorkObject, error) {

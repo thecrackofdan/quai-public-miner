@@ -22,6 +22,7 @@ import (
 	"github.com/dominant-strategies/go-quai/core/types"
 	"github.com/dominant-strategies/go-quai/internal/dashboard"
 	"github.com/dominant-strategies/go-quai/internal/stockpilot"
+	quailog "github.com/dominant-strategies/go-quai/log"
 	"github.com/dominant-strategies/go-quai/p2p/node/pubsubManager"
 	"github.com/dominant-strategies/go-quai/params"
 	"github.com/dominant-strategies/go-quai/stratum"
@@ -37,7 +38,7 @@ var (
 	addressText = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 )
 
-const version = "v0.1.0-beta.1"
+const version = "v0.1.0-beta.2"
 
 type miningBackend struct {
 	dashboard     *atomic.Pointer[liveFrontier]
@@ -49,13 +50,55 @@ type miningBackend struct {
 	frontierPhase atomic.Uint32 // Observational only.
 	settlement    chan struct{} // Closed when the current local fence settles or mining stops.
 	localSettled  bool          // Resolved selection installed while checkpoint persistence is pending.
-	payout        common.Address
 	templates     map[types.PowID]*types.AuxTemplate
 	prepared      *lru.Cache[common.Hash, []byte]
 	pilot         *stockpilot.Pilot
 }
 
 func (*miningBackend) NodeLocation() common.Location { return zone }
+
+// ObserveMiningTemplate supplies scheduling observations only, under the
+// same frontier read fence used for job construction. No payout, seal, or
+// submission authority is created.
+func (b *miningBackend) ObserveMiningTemplate(pow types.PowID) (stratum.MiningTemplateObservation, bool) {
+	b.lockRead()
+	defer b.mu.RUnlock()
+	if !b.ready {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	switch pow {
+	case types.SHA_BCH, types.Scrypt, types.Kawpow:
+	default:
+		return stratum.MiningTemplateObservation{}, false
+	}
+	now := b.now()
+	template := b.templates[pow]
+	if !core.PublicAuxTemplateFresh(template, now) || template.PowID() != pow {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	if pow == types.Scrypt && len(template.AuxPow2()) != common.HashLength {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	history := b.window.Headers()
+	if len(history) < core.PublicMiningBootstrapDepth+2 {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	head := history[len(history)-1]
+	if !core.PublicMiningHeadFresh(head, now) {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	// The full job builder still checks fork/lockup, difficulty, payout,
+	// proof binding and the selected ancestry before dispatch.
+	revision := common.Hash(template.Hash())
+	if revision == (common.Hash{}) {
+		return stratum.MiningTemplateObservation{}, false
+	}
+	return stratum.MiningTemplateObservation{
+		DonorParent: common.Hash(template.PrevHash()), DonorHeight: template.Height(),
+		QuaiParent: head.Hash(), QuaiHeight: head.NumberU64(common.ZONE_CTX) + 1,
+		Revision: revision, SignedTime: template.SignatureTime(),
+	}, true
+}
 
 func (b *miningBackend) GetPendingHeader(pow types.PowID, payout common.Address, extra []byte, lock uint8) (*types.WorkObject, error) {
 	work, _, _, err := b.GetPendingHeaderForSubmission(pow, payout, extra, lock)
@@ -70,14 +113,14 @@ func (b *miningBackend) GetPendingHeaderForSubmission(pow types.PowID, address c
 	return work, guard, func(solved *types.WorkObject) error { return submit(solved, stratum.MiningAttribution{}) }, nil
 }
 
-func (b *miningBackend) GetPendingHeaderForAttributedSubmission(pow types.PowID, _ common.Address, extra []byte, lock uint8) (*types.WorkObject, stratum.MiningDispatchFunc, func(*types.WorkObject, stratum.MiningAttribution) error, error) {
+func (b *miningBackend) GetPendingHeaderForAttributedSubmission(pow types.PowID, payout common.Address, extra []byte, lock uint8) (*types.WorkObject, stratum.MiningDispatchFunc, func(*types.WorkObject, stratum.MiningAttribution) error, error) {
 	b.lockRead()
 	defer b.mu.RUnlock()
 	if !b.ready {
 		return nil, nil, nil, errors.New("unresolved public branch")
 	}
 	template := b.templates[pow]
-	work, err := b.window.BuildWork(template, b.payout, lock, extra, b.now())
+	work, err := b.window.BuildWork(template, payout, lock, extra, b.now())
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -85,7 +128,7 @@ func (b *miningBackend) GetPendingHeaderForAttributedSubmission(pow types.PowID,
 	signedTime := time.Unix(int64(template.SignatureTime()), 0)
 	guard := b.issuedJobGuard(parent, work.NumberU64(common.ZONE_CTX)-1, signedTime, false)
 	submit := func(solved *types.WorkObject, attribution stratum.MiningAttribution) error {
-		if solved.SealHash() != seal || solved.AuxPow() == nil || solved.AuxPow().PowID() != pow ||
+		if solved == nil || solved.WorkObjectHeader() == nil || !solved.PrimaryCoinbase().Equal(payout) || solved.SealHash() != seal || solved.AuxPow() == nil || solved.AuxPow().PowID() != pow ||
 			solved.AuxPow().ConvertToTemplate().SignatureTime() != uint32(signedTime.Unix()) {
 			return errors.New("qualified solution does not bind to the exact issued seal and donor time")
 		}
@@ -209,7 +252,7 @@ func (b *miningBackend) receiveAttributed(work *types.WorkObject, attribution st
 			candidate := stockpilot.Candidate{Lane: work.AuxPow().PowID(), Identity: key, Wire: wire}
 			if b.dashboard != nil {
 				candidate.Observer = stockpilot.Attribution{WorkerKey: attribution.WorkerKey,
-					WorkerName: attribution.WorkerName, Difficulty: attribution.ProofDifficulty, Hash: work.Hash()}
+					WorkerName: attribution.WorkerName, Difficulty: attribution.ProofDifficulty, Hash: work.Hash(), Payout: work.PrimaryCoinbase().Bytes20()}
 			}
 			if b.pilot.Enabled() {
 				candidate.Work = types.NewWorkObject(types.CopyWorkObjectHeader(work.WorkObjectHeader()), nil, nil)
@@ -332,6 +375,26 @@ func (b *miningBackend) endSettlementLocked() {
 }
 
 func main() {
+	// The standalone miner's foreground or managed supervisor owns log retention.
+	quailog.Global.SetOutput(os.Stderr)
+	if handled, err := dispatchLauncher(os.Args[1:]); handled {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "help" {
+		os.Args[1] = "-help"
+	}
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Quai Public Miner "+version)
+		fmt.Fprintln(flag.CommandLine.Output(), "Managed Linux commands: start [--foreground] [manual anchor flags], stop, status, logs [--follow], dashboard")
+		fmt.Fprintln(flag.CommandLine.Output(), "Raw foreground/discovery flags:")
+		flag.PrintDefaults()
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -340,9 +403,10 @@ func main() {
 func run() error {
 	started := time.Now()
 	checkpoint := flag.String("checkpoint-dir", "", "existing private directory for bounded verified-window evidence")
+	autoAnchor := flag.Bool("auto-anchor", false, "select a fresh independently verified compatible network anchor (bounded trust; no external checkpoint)")
 	height := flag.Uint64("prime-knot-zone-height", 0, "Zone height of the explicitly reviewed Prime coincidence")
 	hash := flag.String("prime-knot-hash", "", "exact reviewed recent Prime coincidence hash")
-	address := flag.String("payout", "", "public Zone 0,0 payout address")
+	address := flag.String("payout", "", "deprecated legacy Zone 0,0 payout address (optional, not used; worker usernames determine payouts)")
 	sha := flag.String("sha", "", "SHA-BCH Stratum host:port")
 	scrypt := flag.String("scrypt", "", "Scrypt Stratum host:port")
 	kawpow := flag.String("kawpow", "", "KawPoW Stratum host:port")
@@ -351,6 +415,7 @@ func run() error {
 	shaBudget := flag.Int("publish-sha-budget", 0, "maximum SHA-BCH publication attempts for this process")
 	scryptBudget := flag.Int("publish-scrypt-budget", 0, "maximum Scrypt publication attempts for this process")
 	kawpowBudget := flag.Int("publish-kawpow-budget", 0, "maximum KawPoW publication attempts for this process")
+	apiAddr := flag.String("stratum-api", "", "read-only standalone telemetry API on explicit loopback IP:port (empty disables)")
 	dashboardAddr := flag.String("dashboard", "127.0.0.1:8090", "local dashboard IP:port (empty disables)")
 	identityFile := flag.String("identity-file", "", "private libp2p identity file (empty uses an ephemeral identity)")
 	discoveryDir := flag.String("discover-anchor", "", "propose a recent Prime coincidence in an empty private directory, then exit")
@@ -373,6 +438,9 @@ func run() error {
 			len(peerConfig.bootstrap), len(peerConfig.retained))
 	}
 	if *discoveryDir != "" {
+		if *autoAnchor {
+			return errors.New("read-only discovery and automatic mining startup are mutually exclusive")
+		}
 		if *enablePublication || *sustained || *shaBudget != 0 || *scryptBudget != 0 || *kawpowBudget != 0 {
 			return errors.New("anchor discovery is read-only")
 		}
@@ -394,13 +462,32 @@ func run() error {
 	} else if *enablePublication != pilot.Enabled() {
 		return errors.New("public pilot requires explicit enablement and at least one positive lane budget")
 	}
-	if *height < 16 || *height > 1<<53 || !hashText.MatchString(*hash) || !addressText.MatchString(*address) {
-		return errors.New("require reviewed -prime-knot-zone-height, -prime-knot-hash and Zone 0,0 -payout")
+	if *autoAnchor && (*height != 0 || *hash != "") {
+		return errors.New("automatic and explicit manual anchor modes are mutually exclusive")
+	}
+	if !*autoAnchor && (*height < 16 || *height > 1<<53 || !hashText.MatchString(*hash)) {
+		return errors.New("require reviewed -prime-knot-zone-height, -prime-knot-hash")
 	}
 	if *checkpoint != "" {
 		info, err := os.Lstat(*checkpoint)
 		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 			return errors.New("checkpoint directory must exist and be private")
+		}
+	}
+	var floor uint64
+	if *autoAnchor {
+		if err := checkAutomaticRecovery(*checkpoint); err != nil {
+			return err
+		}
+		floor, err = automaticFloor(*checkpoint)
+		if err != nil {
+			return err
+		}
+	}
+	if *address != "" {
+		payout := common.HexToAddress(*address, zone)
+		if _, err := payout.InternalAddress(); err != nil || payout.Equal(common.Zero) || !addressText.MatchString(*address) {
+			return errors.New("invalid legacy Zone 0,0 payout")
 		}
 	}
 	if *sha == "" && *scrypt == "" && *kawpow == "" {
@@ -416,9 +503,14 @@ func run() error {
 			return fmt.Errorf("listener %q must use an explicit loopback or private interface address", endpoint)
 		}
 	}
-	payout := common.HexToAddress(*address, zone)
-	if _, err := payout.InternalAddress(); err != nil || payout.Equal(common.Zero) {
-		return errors.New("invalid Zone 0,0 payout")
+	for _, endpoint := range []string{*dashboardAddr, *apiAddr} {
+		if endpoint == "" {
+			continue
+		}
+		host, _, err := net.SplitHostPort(endpoint)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			return fmt.Errorf("management listener %q must use explicit loopback IP", endpoint)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -427,7 +519,7 @@ func run() error {
 	window := core.NewPublicMiningWindow()
 	defer window.Close()
 	workshares, _ := lru.New[common.Hash, []byte](16)
-	backend := &miningBackend{now: time.Now, window: window, payout: payout, templates: make(map[types.PowID]*types.AuxTemplate), prepared: workshares, pilot: pilot, timing: &frontierTiming{}}
+	backend := &miningBackend{now: time.Now, window: window, templates: make(map[types.PowID]*types.AuxTemplate), prepared: workshares, pilot: pilot, timing: &frontierTiming{}}
 	var options []libp2p.Option
 	if *identityFile != "" {
 		key, err := loadPeerIdentity(*identityFile)
@@ -446,25 +538,42 @@ func run() error {
 	frontier := newPublicFrontier(window)
 	defer frontier.verify.Close()
 	bootstrap, stopBootstrap := context.WithTimeout(ctx, 75*time.Second)
-	knot, err := public.reviewedKnot(bootstrap, *height, anchor)
-	if err == nil {
-		err = frontier.bootstrap(bootstrap, knot, public.frontierFetch)
+	var knot *types.WorkObject
+	if *autoAnchor {
+		knot, err = automaticKnot(bootstrap, public, window, frontier, floor)
+		if err == nil {
+			anchor, *height = knot.Hash(), knot.NumberU64(common.ZONE_CTX)
+		}
+	} else {
+		knot, err = public.reviewedKnot(bootstrap, *height, anchor)
+		if err == nil {
+			err = frontier.bootstrap(bootstrap, knot, public.frontierFetch)
+		}
 	}
 	stopBootstrap()
 	if err != nil {
+		var review *reviewedFrontierError
+		if *autoAnchor && (errors.As(err, &review) || hardFrontierLimit(err) || errors.Is(err, errFrontierDepth)) {
+			err = errors.Join(err, recordReviewRequired(*checkpoint))
+		}
 		return err
 	}
 	if err := frontier.selectWindow(window); err != nil {
 		return err
 	}
-	if *dashboardAddr != "" {
+	if *autoAnchor {
+		if err := saveFrontierCheckpoint(*checkpoint, anchor, *height, window.Headers(), frontier); err != nil {
+			return fmt.Errorf("persist automatic verified startup checkpoint: %w", err)
+		}
+	}
+	if *dashboardAddr != "" || *apiAddr != "" {
 		backend.enableDashboard()
 		pilot.EnableActivity()
 		heads, _ := frontier.selector.Best()
 		backend.observeDashboard(frontier, heads, 0)
 	}
 	config := stratum.StratumConfig{
-		DashboardAccounting: *dashboardAddr != "",
+		DashboardAccounting: *dashboardAddr != "" || *apiAddr != "",
 		SHAAddr:             *sha, ScryptAddr: *scrypt, KawpowAddr: *kawpow,
 		VarDiffEnabled: true, LogToStderr: true, JobWorkerCount: 4, MaxConnections: 16,
 	}
@@ -482,19 +591,29 @@ func run() error {
 			log.Printf("stock publication enabled with lifetime budgets SHA-BCH=%d Scrypt=%d KawPoW=%d", *shaBudget, *scryptBudget, *kawpowBudget)
 		}
 	}
-	if *dashboardAddr != "" {
+	if *dashboardAddr != "" || *apiAddr != "" {
 		mode := "off"
 		if *sustained {
 			mode = "sustained"
 		} else if pilot.Enabled() {
 			mode = "pilot"
 		}
-		addr, stopDashboard, err := dashboard.Start(*dashboardAddr, dashboardSampler(backend, public, server, started, mode, [3]string{*sha, *scrypt, *kawpow}))
+		addr, api, stopDashboard, err := dashboard.StartWithAPI(*dashboardAddr, *apiAddr, dashboardSampler(backend, public, server, started, mode, [3]string{*sha, *scrypt, *kawpow}))
 		if err != nil {
+			if *apiAddr != "" {
+				server.Stop()
+				stopPilot()
+				return fmt.Errorf("management listener unavailable: %w", err)
+			}
 			log.Printf("local dashboard unavailable: %v", err)
 		} else {
 			defer stopDashboard()
-			log.Printf("local dashboard listening at http://%s", addr)
+			if addr != "" {
+				log.Printf("local dashboard listening at http://%s", addr)
+			}
+			if api != "" {
+				log.Printf("standalone Stratum telemetry API listening at http://%s/api/v1/telemetry", api)
+			}
 		}
 	}
 	stopAccounting := startAccounting(ctx, server, pilot, started, backend.timing)
@@ -511,7 +630,18 @@ func run() error {
 		}
 		return saveFrontierCheckpoint(*checkpoint, anchor, *height, window.Headers(), frontier)
 	}
-	return public.followFrontiers(ctx, frontier, backend, checkpointVerified, server.Start, public.blocks.Next)
+	if err := recordReviewRequired(*checkpoint); err != nil {
+		return fmt.Errorf("record recovery boundary: %w", err)
+	}
+	err = public.followFrontiers(ctx, frontier, backend, checkpointVerified, server.Start, public.blocks.Next)
+	if err != nil {
+		return err
+	}
+	phase := frontierPhase(backend.frontierPhase.Load())
+	if phase == frontierUnresolved || phase == frontierUnresolvedCompetition || phase == frontierVerifying {
+		return errors.New("reviewed frontier required: stopped with unresolved frontier evidence")
+	}
+	return clearReviewRequired(*checkpoint)
 }
 
 func serveStratum(ctx context.Context, public *publicPeers, backend *miningBackend, config stratum.StratumConfig,

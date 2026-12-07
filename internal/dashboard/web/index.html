@@ -5,59 +5,98 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Quai Workshare Miner</title>
+  <title>Quai Public Miner</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <main>
     <header class="top">
-      <div><h1>Quai Workshare Miner</h1><p id="version">Connecting to the local miner…</p></div>
-      <div><div class="status" id="status" role="status">Connecting</div><strong id="mode-badge" class="mode-badge">Publication —</strong></div>
+      <div class="identity">
+        <p class="eyebrow">NATIVE P2P · COLOSSEUM</p>
+        <h1>Quai Public Miner</h1>
+        <p id="version">Connecting to the local miner…</p>
+      </div>
+      <div class="headline-status">
+        <div class="status" id="status" role="status">Connecting</div>
+        <strong id="mode-badge" class="mode-badge">Publication —</strong>
+      </div>
     </header>
-    <section class="metrics" aria-label="Miner summary">
-      <div><label>Accepted</label><strong id="accepted">—</strong></div>
-      <div><label>Rejected</label><strong id="rejected">—</strong></div>
-      <div><label>Rejection rate</label><strong id="rejection-rate">—</strong></div>
-      <div><label>Public peers</label><strong id="peer-count">—</strong></div>
-      <div><label>Resident memory</label><strong id="rss">—</strong></div>
-      <div><label>CPU · one core</label><strong id="cpu">—</strong></div>
-    </section>
-    <section class="panel">
-      <div class="section-head"><h2>Verified frontier</h2><p id="frontier-status">Waiting for a verified snapshot</p></div>
-      <div class="frontier">
-        <div><label>Prime</label><strong id="prime">—</strong></div>
-        <div><label>Region</label><strong id="region">—</strong></div>
-        <div><label>Zone 0,0</label><strong id="zone">—</strong></div>
+
+    <section aria-label="Miner summary" class="summary">
+      <h2>Local mining</h2>
+      <div class="metrics">
+        <div><label>Submitted</label><strong id="submitted">—</strong></div>
+        <div><label>Accepted</label><strong class="positive" id="accepted">—</strong></div>
+        <div><label>Rejected</label><strong id="rejected">—</strong></div>
+        <div><label>Rejection rate</label><strong id="rejection-rate">—</strong></div>
+        <div><label>Public peers</label><strong id="peer-count">—</strong></div>
+        <div><label>Resident memory</label><strong id="rss">—</strong></div>
+        <div><label>CPU · one core</label><strong id="cpu">—</strong></div>
       </div>
     </section>
+
+    <div class="overview">
+      <section class="panel">
+        <div class="section-head"><h2>Verified frontier</h2><p id="frontier-status">Waiting for verified evidence</p></div>
+        <div class="triplet frontier">
+          <div><label>Prime</label><strong id="prime">—</strong></div>
+          <div><label>Region</label><strong id="region">—</strong></div>
+          <div><label>Zone 0,0</label><strong id="zone">—</strong></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>Estimated hashrate</h2><p>Credited work / connection time</p></div>
+        <div class="triplet rates">
+          <div><label>SHA-BCH</label><strong id="sha-rate">—</strong></div>
+          <div><label>Scrypt</label><strong id="scrypt-rate">—</strong></div>
+          <div><label>KawPoW</label><strong id="kawpow-rate">—</strong></div>
+        </div>
+      </section>
+    </div>
+
     <section class="panel">
       <div class="section-head"><h2>Connected workers</h2><p id="worker-count"></p></div>
       <div class="endpoints" id="endpoints"></div>
       <div id="workers"></div>
+      <details id="historical-panel" class="historical" hidden>
+        <summary>Disconnected payout identities <span id="historical-count"></span></summary>
+        <p>Retained process-local decisions and workshare attribution for disconnected identities. No current hashrate or difficulty is reported.</p>
+        <div id="historical-workers"></div>
+      </details>
     </section>
+
     <section class="panel">
       <div class="section-head"><h2>Workshare publication</h2><p id="publication-mode"></p></div>
-      <div class="scroll"><table>
-        <thead><tr><th>Algorithm</th><th>Qualified</th><th>Attempts</th><th>Local gossip</th><th>Withheld</th><th>Full-block class</th></tr></thead>
+      <div class="scroll"><table class="responsive-table">
+        <thead><tr><th scope="col">Algorithm</th><th scope="col">Qualified</th><th scope="col">Attempts</th><th scope="col">Published</th><th scope="col">Withheld</th><th scope="col">Full-block class</th></tr></thead>
         <tbody id="publication"></tbody>
       </table></div>
-      <p id="other-publication"></p><p>Successful local workshare publication does not guarantee network inclusion or payment. Confirm rewards independently through your wallet or QuaiScan.</p>
+      <p id="other-publication"></p>
+      <p class="note">Successful local P2P publication does not guarantee network inclusion or payment. Confirm rewards independently through your wallet. The <a href="https://explorer.qu.ai/" target="_blank" rel="noopener noreferrer">Quai explorer ↗</a> is an external reference, not mining authority.</p>
     </section>
+
     <section class="panel">
       <div class="section-head"><h2>Recent workshares</h2><p>Latest 128 ordinary candidates</p></div>
-      <div class="scroll"><table><thead><tr><th>Found</th><th>Worker</th><th>Algorithm</th><th>Proof difficulty</th><th>Workshare</th><th>Publication</th></tr></thead><tbody id="activity"></tbody></table></div>
+      <div class="scroll"><table class="responsive-table"><thead>
+        <tr><th scope="col">Found</th><th scope="col">Worker</th><th scope="col">Algorithm</th><th scope="col" class="payout-cell">Payout</th><th scope="col">Proof difficulty</th><th scope="col" class="identifier-cell">Workshare</th><th scope="col">Publication</th></tr>
+      </thead><tbody id="activity"></tbody></table></div>
       <p id="activity-note"></p>
     </section>
+
     <section class="panel">
       <div class="section-head"><h2>Recent activity</h2><p>Last 10 minutes · five-second samples</p></div>
       <div class="charts">
-        <div><label>Estimated worker hashrate</label><p>SHA-BCH · TH/s</p><canvas id="sha-chart" role="img" aria-label="SHA-BCH estimated TH/s"></canvas><p>Scrypt · GH/s</p><canvas id="scrypt-chart" role="img" aria-label="Scrypt estimated GH/s"></canvas><p>KawPoW · MH/s</p><canvas id="kawpow-chart" role="img" aria-label="KawPoW estimated MH/s"></canvas></div>
-        <div><label>Local share decisions</label><canvas id="shares-chart" role="img" aria-label="Local share decisions per sample"></canvas><p>Accepted · Rejected</p></div>
-        <div><label>Resident memory</label><canvas id="memory-chart" role="img" aria-label="Resident memory trend"></canvas><p id="memory-trend"></p></div>
+        <div><label>Estimated SHA-BCH · TH/s</label><canvas id="sha-chart" role="img" aria-label="SHA-BCH estimated TH/s"></canvas></div>
+        <div><label>Estimated Scrypt · GH/s</label><canvas id="scrypt-chart" role="img" aria-label="Scrypt estimated GH/s"></canvas></div>
+        <div><label>Estimated KawPoW · MH/s</label><canvas id="kawpow-chart" role="img" aria-label="KawPoW estimated MH/s"></canvas></div>
+        <div><label>Local share decisions per sample</label><canvas id="shares-chart" role="img" aria-label="Local share decisions per sample"></canvas><p>Accepted · Rejected</p></div>
+        <div><label>Resident memory · MiB</label><canvas id="memory-chart" role="img" aria-label="Resident memory trend"></canvas><p id="memory-trend"></p></div>
+        <div class="chart-caption"><label>Telemetry scope</label><p>All charts and decision counters are local to this process. Estimated rates remain separate by algorithm.</p></div>
       </div>
     </section>
-    <footer class="footer"><span id="updated">Awaiting telemetry</span><a href="https://github.com/thecrackofdan/quai-public-miner" rel="noopener noreferrer">Source on GitHub</a></footer>
+
+    <footer class="footer"><span id="updated">Awaiting telemetry</span><a href="https://github.com/thecrackofdan/quai-public-miner" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a></footer>
   </main>
 </body>
 </html>

@@ -107,3 +107,81 @@ func TestListenerDisabledAndShutdown(t *testing.T) {
 		t.Fatal("listener survived shutdown")
 	}
 }
+
+func TestAPIOnlyReadOnlyAndLoopback(t *testing.T) {
+	d := &dashboard{}
+	d.sample(Snapshot{ProcessID: 42}, time.Now())
+	for _, tc := range []struct {
+		method, path, host string
+		code               int
+	}{
+		{"GET", "/api/v1/telemetry", "127.0.0.1:3336", 200},
+		{"GET", "/", "127.0.0.1:3336", 404},
+		{"GET", "/api/payments", "127.0.0.1:3336", 404},
+		{"POST", "/api/v1/telemetry", "127.0.0.1:3336", 405},
+		{"GET", "/api/v1/telemetry", "foreign.example", 403},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Host = tc.host
+		w := httptest.NewRecorder()
+		d.serveAPI(w, r)
+		if w.Code != tc.code {
+			t.Errorf("%+v got %d", tc, w.Code)
+		}
+	}
+	if _, _, _, err := StartWithAPI("", "0.0.0.0:3336", func() Snapshot { return Snapshot{} }); err == nil {
+		t.Fatal("nonloopback API allowed")
+	}
+}
+
+func TestSharedManagementListeners(t *testing.T) {
+	ui, api, stop, err := StartWithAPI("127.0.0.1:0", "127.0.0.1:0", func() Snapshot { return Snapshot{ProcessID: 42} })
+	if err != nil {
+		if os.Getenv("QUAI_DASHBOARD_REQUIRE_TCP") == "1" {
+			t.Fatal(err)
+		}
+		t.Skipf("ephemeral loopback unavailable: %v", err)
+	}
+	defer stop()
+	client := &http.Client{Timeout: time.Second}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var bodies [2]string
+		ready := true
+		for i, addr := range []string{ui, api} {
+			res, e := client.Get("http://" + addr + "/api/v1/telemetry")
+			if e != nil {
+				t.Fatal(e)
+			}
+			var data Snapshot
+			e = json.NewDecoder(res.Body).Decode(&data)
+			res.Body.Close()
+			if res.StatusCode == 503 {
+				ready = false
+				continue
+			}
+			if e != nil || res.StatusCode != 200 || data.ProcessID != 42 || len(data.History) != 1 {
+				t.Fatalf("invalid snapshot: %v %v", e, data)
+			}
+			raw, _ := json.Marshal(data)
+			bodies[i] = string(raw)
+		}
+		if ready {
+			if bodies[0] != bodies[1] {
+				t.Fatal("listeners did not share sampled snapshot")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sampler not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	for _, addr := range []string{ui, api} {
+		if conn, e := net.DialTimeout("tcp", addr, time.Second); e == nil {
+			conn.Close()
+			t.Fatal("listener survived cleanup")
+		}
+	}
+}

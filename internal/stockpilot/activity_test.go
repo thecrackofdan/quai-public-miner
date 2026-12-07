@@ -54,3 +54,27 @@ func TestActivityAccurateAndBounded(t *testing.T) {
 		t.Fatal("unbounded or incorrect disabled history")
 	}
 }
+
+func TestActivityCapturesImmutableWirePayout(t *testing.T) {
+	p := NewSustained()
+	p.EnableActivity()
+	quai := common.HexToAddressBytes("0x00000000000000000000000000000000000000a1")
+	qi := common.HexToAddressBytes("0x00800000000000000000000000000000000000b2")
+	for i, addr := range []common.AddressBytes{quai, qi} {
+		hash := common.Hash{byte(i + 1)}
+		key := addr.Hex() + ".same.scrypt"
+		p.Offer(Candidate{Lane: types.Scrypt, Identity: hash,
+			Observer: Attribution{WorkerKey: key, WorkerName: "same", Hash: hash, Difficulty: 12, Payout: addr}})
+		c := <-p.queue
+		p.process(context.Background(), c, func(_ Candidate, send func() error) error { return send() }, func([]byte) error { return nil })
+	}
+	_, events, workers, _ := p.DashboardSnapshot([]string{qi.Hex() + ".same.scrypt"}, []string{quai.Hex() + ".same.scrypt"})
+	if len(events) != 2 || events[0].Payout != qi.Hex() || events[0].Ledger != "Qi" || events[1].Payout != quai.Hex() || events[1].Ledger != "QUAI" ||
+		events[0].Outcome != "published" || events[1].Outcome != "published" ||
+		workers[qi.Hex()+".same.scrypt"].Published != 1 || workers[quai.Hex()+".same.scrypt"].Published != 1 {
+		t.Fatalf("unexpected payout activity or history: %+v %+v", events, workers)
+	}
+	if len(p.activity.active) != 1 || !p.activity.active[qi.Hex()+".same.scrypt"] {
+		t.Fatal("historical rows must not extend the protected active set")
+	}
+}

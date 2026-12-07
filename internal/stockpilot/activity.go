@@ -18,12 +18,15 @@ type Attribution struct {
 	WorkerKey, WorkerName string
 	Difficulty            float64
 	Hash                  common.Hash
+	Payout                common.AddressBytes // Exact verified workshare payout bytes.
 }
 
 type Activity struct {
 	Time       time.Time `json:"time"`
 	Worker     string    `json:"worker"`
 	Algorithm  string    `json:"algorithm"`
+	Payout     string    `json:"payout_address,omitempty"`
+	Ledger     string    `json:"payout_ledger,omitempty"`
 	Difficulty float64   `json:"proof_difficulty,omitempty"`
 	Workshare  string    `json:"workshare"`
 	Proof      string    `json:"proof"`
@@ -69,8 +72,16 @@ func (p *Pilot) offerActivity(c *Candidate) {
 	if name == "" {
 		name = "Unknown worker"
 	}
+	var payout, ledger string
+	if c.Observer.Payout != (common.AddressBytes{}) {
+		payout = c.Observer.Payout.Hex()
+		ledger = "QUAI"
+		if c.Observer.Payout.IsInQiLedgerScope() {
+			ledger = "Qi"
+		}
+	}
 	h.entries[(h.seq-1)%activityLimit] = Activity{Time: time.Now().UTC(), Worker: name, Algorithm: c.Lane.String(),
-		Difficulty: diff, Workshare: c.Observer.Hash.Hex(), Proof: c.Identity.Hex(), Outcome: "locally qualified", Inclusion: "unverified", Reward: "unverified"}
+		Difficulty: diff, Payout: payout, Ledger: ledger, Workshare: c.Observer.Hash.Hex(), Proof: c.Identity.Hex(), Outcome: "locally qualified", Inclusion: "unverified", Reward: "unverified"}
 	h.count(c.Observer.WorkerKey, false)
 	log.Printf("dashboard workshare activity proof=%s worker=%q algorithm=%s difficulty=%g outcome=qualified", c.Identity, name, c.Lane, diff)
 }
@@ -125,7 +136,7 @@ func (p *Pilot) finishActivity(c Candidate, result string) {
 
 // DashboardSnapshot joins the bounded activity and worker attribution to the
 // same lane counters under the existing short accounting lock.
-func (p *Pilot) DashboardSnapshot(keys []string) (map[string]Counters, []Activity, map[string]WorkerWorkshares, uint64) {
+func (p *Pilot) DashboardSnapshot(keys []string, historical ...[]string) (map[string]Counters, []Activity, map[string]WorkerWorkshares, uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	lanes := make(map[string]Counters, len(p.lanes))
@@ -141,6 +152,11 @@ func (p *Pilot) DashboardSnapshot(keys []string) (map[string]Counters, []Activit
 	for _, key := range keys {
 		h.active[key] = true
 		workers[key] = h.workers[key]
+	}
+	for _, keys := range historical {
+		for _, key := range keys {
+			workers[key] = h.workers[key]
+		}
 	}
 	entries := make([]Activity, 0, min(h.seq, activityLimit))
 	for i := uint64(0); i < min(h.seq, activityLimit); i++ {

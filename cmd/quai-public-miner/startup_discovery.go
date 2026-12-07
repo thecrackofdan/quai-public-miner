@@ -15,6 +15,7 @@ import (
 	"github.com/dominant-strategies/go-quai/common"
 	"github.com/dominant-strategies/go-quai/core"
 	"github.com/dominant-strategies/go-quai/core/types"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
 )
 
 const startingKnotAge = 4 * time.Minute // leave headroom within the miner's five minutes
@@ -105,42 +106,9 @@ func discoverAnchor(parent context.Context, dir string, configs ...peerStartupCo
 
 	w := core.NewPublicMiningWindow()
 	defer w.Close()
-	listen, stop := context.WithTimeout(ctx, 15*time.Second)
-	defer stop()
-	var hints []startHint
-	seen := make(map[common.Hash]int)
-	for messages := 0; messages < 16; messages++ {
-		msg, err := p.blocks.Next(listen)
-		if err != nil {
-			break
-		}
-		h := p.observedFrontierBlock(msg, time.Now())
-		if h == nil || h.ExpansionNumber() != 0 {
-			continue
-		}
-		order, err := w.PublicHeaderSeal(h)
-		if err != nil {
-			continue
-		}
-		hint := knotHint(h, order)
-		if hint.hash == (common.Hash{}) || hint.primeHeight < 2 {
-			continue
-		}
-		if i, ok := seen[hint.hash]; ok {
-			if hint.zoneHeight != 0 {
-				hints[i] = hint
-			}
-			continue
-		}
-		seen[hint.hash] = len(hints)
-		hints = append(hints, hint)
-		if len(hints) == 1 {
-			// A short observation window can include a newer Prime knot
-			// without leaving a valid first candidate waiting four minutes.
-			stop()
-			listen, stop = context.WithTimeout(ctx, 3*time.Second)
-			defer stop()
-		}
+	hints, _, err := collectStartHints(ctx, p, w, true)
+	if err != nil {
+		return err
 	}
 	// Height ranks proposals for review by recency. It does not elect a branch.
 	slices.SortStableFunc(hints, compareHint)
@@ -163,4 +131,58 @@ func discoverAnchor(parent context.Context, dir string, configs ...peerStartupCo
 		return nil
 	}
 	return fmt.Errorf("no suitable compatible Prime coincidence with freshness headroom (%d distinct hints)", len(hints))
+}
+
+// collectStartHints screens proof-bearing observations, not peer height claims.
+func collectStartHints(ctx context.Context, p *publicPeers, w *core.PublicMiningWindow, shortReview bool) ([]startHint, []*pubsub.Message, error) {
+	listen, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	var hints []startHint
+	var retained []*pubsub.Message
+	bytes := 0
+	seen := make(map[common.Hash]int)
+	for messages := 0; messages < 16; messages++ {
+		msg, err := p.blocks.Next(listen)
+		if err != nil {
+			break
+		}
+		h := p.observedFrontierBlock(msg, time.Now())
+		if h == nil || h.ExpansionNumber() != 0 {
+			continue
+		}
+		order, err := w.PublicHeaderSeal(h)
+		if err != nil {
+			continue
+		}
+		if !shortReview {
+			bytes += len(msg.Data)
+			if bytes > frontierBytes {
+				return nil, nil, errors.New("automatic anchor observation budget exhausted; manual review required")
+			}
+			retained = append(retained, msg)
+		}
+		hint := knotHint(h, order)
+		if hint.hash == (common.Hash{}) || hint.primeHeight < 2 {
+			continue
+		}
+		if i, ok := seen[hint.hash]; ok {
+			if !shortReview && (hints[i].primeHeight != hint.primeHeight || hints[i].zoneHeight != 0 && hint.zoneHeight != 0 && hints[i].zoneHeight != hint.zoneHeight) {
+				return nil, nil, errors.New("automatic anchor: inconsistent identity hints for exact Prime hash")
+			}
+			if hint.zoneHeight != 0 {
+				hints[i] = hint
+			}
+			continue
+		}
+		seen[hint.hash] = len(hints)
+		hints = append(hints, hint)
+		if shortReview && len(hints) == 1 {
+			// A short observation window can include a newer Prime knot
+			// without leaving a valid first candidate waiting four minutes.
+			stop()
+			listen, stop = context.WithTimeout(ctx, 3*time.Second)
+			defer stop()
+		}
+	}
+	return hints, retained, nil
 }

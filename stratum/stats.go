@@ -225,20 +225,21 @@ func (ps *PoolStats) ShareSubmittedWithDiff(address, workerName, algorithm strin
 	if valid && ps.logger != nil {
 		elapsed := now.Sub(worker.ConnectedAt).Seconds()
 		ps.logger.WithFields(log.Fields{
-			"worker":         key,
-			"totalShares":    totalShares,
-			"invalidShares":  invalidShares,
-			"staleShares":    staleShares,
-			"algorithm":      worker.Algorithm,
-			"hashrate":       formatAlgoHashrate(worker.Hashrate, worker.Algorithm),
-			"sharesValid":    worker.SharesValid,
-			"cumulativeWork": worker.CumulativeWork,
-			"elapsedSecs":    elapsed,
-			"firstShareAt":   worker.FirstShareAt.Format(time.RFC3339),
-			"firstShareDiff": worker.FirstShareDiff,
-			"lastShareAt":    worker.LastShareAt.Format(time.RFC3339),
-			"lastShareDiff":  worker.LastShareDiff,
-			"poolDiff":       poolDiff,
+			"worker":              key,
+			"totalShares":         totalShares,
+			"invalidShares":       invalidShares,
+			"staleShares":         staleShares,
+			"algorithm":           worker.Algorithm,
+			"hashrate":            formatAlgoHashrate(worker.Hashrate, worker.Algorithm),
+			"sharesValid":         worker.SharesValid,
+			"cumulativeWork":      worker.CumulativeWork,
+			"elapsedSecs":         elapsed,
+			"firstShareAt":        worker.FirstShareAt.Format(time.RFC3339),
+			"firstShareDiff":      worker.FirstShareDiff,
+			"lastShareAt":         worker.LastShareAt.Format(time.RFC3339),
+			"lastShareDiff":       worker.LastShareDiff,
+			"poolDiff":            poolDiff,
+			"credited_difficulty": poolDiff, // Exact per-share credit, not cumulative.
 		}).Info("Worker hashrate update")
 	}
 

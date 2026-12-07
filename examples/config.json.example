@@ -1,0 +1,9 @@
+{
+  "sha": "127.0.0.1:3333",
+  "scrypt": "127.0.0.1:3334",
+  "kawpow": "127.0.0.1:3335",
+  "stratum_api": "127.0.0.1:3336",
+  "dashboard": "127.0.0.1:8090",
+  "publish": true,
+  "bootstrap_peers": []
+}

@@ -25,6 +25,25 @@ type MiningBackend interface {
 	) error
 }
 
+// MiningTemplateObservation is payout-independent scheduling metadata, not a
+// mining job, proof, or permission to issue work. Revision identifies a signed
+// donor template; QuaiHeight is the next Zone height.
+type MiningTemplateObservation struct {
+	DonorParent common.Hash
+	QuaiParent  common.Hash
+	QuaiHeight  uint64
+	DonorHeight uint32
+	Revision    common.Hash
+	SignedTime  uint32
+}
+
+// MiningTemplateObserver supplies metadata without constructing mining work.
+// false means the frontier or signed template is not currently available.
+// A later job build and its dispatch guard remain independently authoritative.
+type MiningTemplateObserver interface {
+	ObserveMiningTemplate(types.PowID) (MiningTemplateObservation, bool)
+}
+
 // MiningDispatchFunc authorizes a bounded job or share handoff at use time.
 // Guarded share acceptance/publication callbacks must be short and non-reentrant.
 // It cannot retract bytes already sent. Callbacks must not reenter the guard.

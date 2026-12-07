@@ -19,9 +19,10 @@ const frontierObjects = 256
 const frontierBytes = 20 << 20
 
 var (
-	errFrontierFloor    = errors.New("missing in-budget common Zone ancestry")
-	errFrontierDepth    = errors.New("exact Zone path exceeds the recovery depth")
-	errFrontierCapacity = errors.New("public frontier evidence budget exhausted")
+	errFrontierFloor          = errors.New("missing in-budget common Zone ancestry")
+	errFrontierDepth          = errors.New("exact Zone path exceeds the recovery depth")
+	errFrontierCapacity       = errors.New("public frontier evidence budget exhausted")
+	errFrontierRepresentation = errors.New("stock frontier cache could not represent candidate")
 )
 
 type frontierKey struct {
@@ -271,13 +272,13 @@ func (f *publicFrontier) acceptScreened(ctx context.Context, w *types.WorkObject
 		return err
 	}
 	selectCandidate := f.timing.start()
-	admitted := f.selector.Add(w, order, score)
+	admissionErr := f.selector.Add(w, order, score)
 	f.timing.finish(timingSelection, selectCandidate)
-	if !admitted {
+	if admissionErr != nil {
 		for axis := order; axis <= 2; axis++ {
 			f.verify.Forget(axis, w.Hash())
 		}
-		return errors.New("stock frontier cache could not represent candidate")
+		return fmt.Errorf("%w: verified hash=%s height=%d parent=%s order=%d entropy=%s: %v", errFrontierRepresentation, w.Hash(), w.NumberU64(2), w.ParentHash(2), order, score, admissionErr)
 	}
 	for axis := order; axis <= 2; axis++ {
 		if err := f.keep(axis, views[axis]); err != nil {
