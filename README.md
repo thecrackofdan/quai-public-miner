@@ -145,6 +145,52 @@ See [dashboard and secure mobile access](docs/DASHBOARD.md),
 [operations](docs/OPERATIONS.md), [verification model](docs/VERIFICATION.md)
 and [qualification status](docs/QUALIFICATION.md).
 
+## Beta Testing & Reporting
+
+Thanks for testing the beta. Aim for a 24-hour run where practical. Shorter
+runs are welcome too, especially for startup, disconnect and recovery reports.
+Start with the default VarDiff (Stratum password `x`). Use device-appropriate
+fixed difficulty (`d=<number>`) when a test calls for it. After connecting or
+changing difficulty settings, wait for the issued difficulty to settle before
+starting the measurement window. Keep settings consistent within each window
+and record any interruptions or changes with timestamps.
+
+Include the following in your report.
+
+- Miner version, hardware model, firmware, host OS, algorithm, observed
+  hashrate (with units and source), network connection (such as Ethernet or
+  Wi-Fi), and difficulty mode and values.
+- Measurement start and end times with time zone, and submitted, accepted and
+  rejected shares per worker or algorithm. Break down rejections by reported
+  reason, such as authorization stales or duplicates.
+- Credited difficulty at intervals over the run, grouped by algorithm, and any
+  independently confirmed paid rewards by ledger (QUAI or Qi). The dashboard
+  status **Published** records a successful local GossipSub handoff. Confirm
+  payment separately in your wallet and say when payment is unconfirmed.
+- Connection interruptions, graceful or unexpected shutdowns, and what it
+  took to recover. Note whether workers reconnected and resumed receiving
+  fresh work, and how long that took.
+
+Rejection percentages alone are insufficient to evaluate mining performance.
+Changes in difficulty can alter how many shares are submitted and how much
+work each accepted share represents. Changes in network conditions can affect
+stales and uptime. Compare credited difficulty over equal time windows on
+the same algorithm, alongside rejection reasons and network conditions.
+
+For managed Linux runs, use these beta.2 commands to identify the version,
+check status and collect relevant log excerpts.
+
+```bash
+quai-public-miner -version
+quai-public-miner status
+quai-public-miner logs
+quai-public-miner logs --follow
+```
+
+Remove credentials, wallet seed phrases and private keys, private IPs or
+hostnames, and other sensitive information before sharing logs or screenshots.
+Redact payout addresses and worker names if they could identify you.
+
 ## License and upstream
 
 Independent project based on [go-quai v0.57.1](https://github.com/dominant-strategies/go-quai/tree/6561a9f89a027fb5b76fbe75ecf48ffe93c8370d).
