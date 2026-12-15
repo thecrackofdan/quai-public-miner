@@ -84,10 +84,12 @@ func startProposal(ctx context.Context, p *publicPeers, w *core.PublicMiningWind
 }
 
 func discoverAnchor(parent context.Context, dir string, configs ...peerStartupConfig) error {
-	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("discovery output directory must exist and be private")
+	owner, ownedPath, err := ownCheckpointDirectory(dir)
+	if err != nil {
+		return fmt.Errorf("discovery output directory must exist and be private and unowned: %w", err)
 	}
+	defer owner.Close()
+	dir = ownedPath
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		return errors.New("discovery output directory must be empty")
@@ -121,7 +123,12 @@ func discoverAnchor(parent context.Context, dir string, configs ...peerStartupCo
 			continue
 		}
 		tuple := fmt.Sprintf("%d %s\n", knot.NumberU64(common.ZONE_CTX), knot.Hash())
-		if err := os.WriteFile(filepath.Join(dir, "proposal.txt"), []byte(tuple), 0600); err != nil {
+		file, err := os.OpenFile(filepath.Join(dir, proposalFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = file.WriteString(tuple)
+		if err := errors.Join(err, file.Close()); err != nil {
 			return err
 		}
 		log.Printf("review_required Prime=%d Region=%d Zone=%d hash=%s age=%s two_peer_origin=verified",

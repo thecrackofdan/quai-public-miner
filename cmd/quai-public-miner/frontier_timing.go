@@ -28,6 +28,8 @@ const (
 	timingBackendWriteWait
 	timingWindowInstallWait
 	timingPrune
+	timingVerifiedAdmission
+	timingFrontierInstalled
 	timingOperations
 )
 
@@ -36,7 +38,7 @@ var timingNames = [timingOperations]string{
 	"essential_exact_retrieval", "range_recovery", "optional_poll", "pending_subscription",
 	"observation_screen", "order", "coincidence_verification", "coordinator_selection",
 	"installation", "checkpoint", "backend_read_lock_wait", "backend_write_lock_wait",
-	"window_install_lock_wait", "pruning",
+	"window_install_lock_wait", "pruning", "verified_admission", "frontier_installed",
 }
 
 type fenceSnapshot struct {
@@ -124,6 +126,8 @@ const (
 	requestFirstSource
 	requestAlternateSource
 	requestSourcesExhausted
+	requestNoSources
+	requestDispatched
 	requestOutcomes
 )
 
@@ -132,6 +136,7 @@ var requestOutcomeNames = [requestOutcomes]string{
 	"decoded_reply", "empty_reply", "io_timeout", "io_cancelled", "io_error",
 	"pre_dispatch_deadline", "pre_dispatch_cancelled", "rejected_view",
 	"first_source_success", "alternate_source_success", "sources_exhausted",
+	"no_sources", "dispatched",
 }
 
 func (t *frontierTiming) countRequest(route requestRoute, axis int, outcome requestOutcome) {

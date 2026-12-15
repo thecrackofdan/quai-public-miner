@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/dominant-strategies/go-quai/common"
@@ -28,24 +30,53 @@ func (p *publicPeers) frontierBlock(ctx context.Context, source peer.ID, axis in
 	return view.WorkObject, nil
 }
 
+var errFrontierWitnessUnavailable = errors.New("exact stock witness unavailable")
+
 func (p *publicPeers) frontierFetch(ctx context.Context, axis int, hash common.Hash, height uint64) (*types.WorkObject, error) {
 	defer p.timing.finish(timingExactRetrieval, p.timing.start())
 	var last error
-	for i, id := range p.sources(zone[:axis]) {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	sources := p.recoverySources(zone[:axis], requestExact)
+	work := recoveryFromContext(ctx)
+	if axis == common.ZONE_CTX && work.candidate != nil && work.candidate.rejectedHash == hash {
+		if i := slices.Index(sources, work.candidate.rejectedSource); i >= 0 {
+			rejected := sources[i]
+			copy(sources[i:], sources[i+1:])
+			sources[len(sources)-1] = rejected
 		}
+	}
+	if len(sources) == 0 {
+		recoveryFromContext(ctx).noSource()
+		p.timing.countRequest(requestExact, axis, requestNoSources)
+	}
+	for i, id := range sources {
+		if err := ctx.Err(); err != nil {
+			recoveryFromContext(ctx).skippedDispatch()
+			p.timing.countRequest(requestExact, axis, pacingOutcome(err))
+			last = err
+			break
+		}
+		var received bool
 		w, err := getExact(ctx, func(ctx context.Context, ax int, h common.Hash, _ uint64) (*types.WorkObject, error) {
-			return p.frontierBlock(ctx, id, ax, h)
+			w, err := p.frontierBlock(ctx, id, ax, h)
+			received = err == nil
+			return w, err
 		}, axis, hash, height)
 		if err == nil {
+			if axis == common.ZONE_CTX && work.candidate != nil {
+				work.candidate.zoneSource = id
+			}
 			p.timing.countRequest(requestExact, axis, sourceSuccess(i))
 			return w, nil
+		}
+		if received {
+			recoveryFromContext(ctx).rejectedView()
+			p.timing.countRequest(requestExact, axis, requestRejectedView)
 		}
 		last = err
 	}
 	p.timing.countRequest(requestExact, axis, requestSourcesExhausted)
-	return nil, fmt.Errorf("missing stock block context=%d hash=%s height=%d: %v", axis, hash, height, last)
+	err := fmt.Errorf("%w: context=%d hash=%s height=%d", errFrontierWitnessUnavailable, axis, hash, height)
+	return nil, errors.Join(err, last)
 }
 
 func (p *publicPeers) reviewedKnot(ctx context.Context, height uint64, hash common.Hash) (*types.WorkObject, error) {
@@ -107,8 +138,15 @@ func sourceSuccess(index int) requestOutcome {
 
 func (p *publicPeers) pollFrontier(ctx context.Context, height uint64) (*types.WorkObject, error) {
 	defer p.timing.finish(timingOptionalPoll, p.timing.start())
-	for i, id := range p.sources(zone) {
-		if ctx.Err() != nil {
+	sources := p.recoverySources(zone, requestByHeight)
+	if len(sources) == 0 {
+		recoveryFromContext(ctx).noSource()
+		p.timing.countRequest(requestByHeight, common.ZONE_CTX, requestNoSources)
+	}
+	for i, id := range sources {
+		if err := ctx.Err(); err != nil {
+			recoveryFromContext(ctx).skippedDispatch()
+			p.timing.countRequest(requestByHeight, common.ZONE_CTX, pacingOutcome(err))
 			break
 		}
 		value, err := p.ask(ctx, id, zone, new(big.Int).SetUint64(height), &types.WorkObjectBlockView{})
@@ -117,12 +155,14 @@ func (p *publicPeers) pollFrontier(ctx context.Context, height uint64) (*types.W
 			continue
 		}
 		if !ok || view == nil {
+			recoveryFromContext(ctx).rejectedView()
 			p.timing.countRequest(requestByHeight, common.ZONE_CTX, requestRejectedView)
 			continue
 		}
 		w := view.WorkObject
 		if w == nil || w.WorkObjectHeader() == nil || w.Header() == nil || !w.Location().Equal(zone) ||
-			w.Hash() == (common.Hash{}) || w.NumberU64(2) != height || w.Header().Hash() != w.WorkObjectHeader().HeaderHash() {
+			w.NumberU64(2) != height || core.VerifyPublicMiningCommitment(w) != nil || w.Hash() == (common.Hash{}) {
+			recoveryFromContext(ctx).rejectedView()
 			p.timing.countRequest(requestByHeight, common.ZONE_CTX, requestRejectedView)
 			continue
 		}
@@ -144,33 +184,223 @@ func (e *reviewedFrontierError) Error() string {
 }
 func (e *reviewedFrontierError) Unwrap() error { return e.cause }
 func frontierRecoveryRequired(w *types.WorkObject, err error) error {
+	var refusal *reviewedFrontierError
+	if errors.As(err, &refusal) {
+		return refusal
+	}
 	return &reviewedFrontierError{cause: err, height: w.NumberU64(2), hash: w.Hash()}
 }
 
 func hardFrontierLimit(err error) bool {
-	return errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity) || errors.Is(err, errFrontierRepresentation)
+	var refusal *reviewedFrontierError
+	return errors.As(err, &refusal) || errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity) || errors.Is(err, errFrontierRepresentation)
 }
 
 func (p *publicPeers) frontierRange(ctx context.Context, f *publicFrontier, tip *types.WorkObject) (*types.WorkObject, error) {
 	defer p.timing.finish(timingRangeRecovery, p.timing.start())
-	for _, id := range p.sources(zone) {
-		req, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
-		value, err := p.ask(req, id, zone, tip.Hash(), []*types.WorkObjectBlockView{})
-		stop()
-		if err == nil && linkedSuccessors(tip, value) != nil {
-			for _, view := range value.([]*types.WorkObjectBlockView)[1:] {
-				if err := f.accept(ctx, view.WorkObject, p.frontierFetch); err != nil {
-					if hardFrontierLimit(err) {
-						return nil, frontierRecoveryRequired(view.WorkObject, err)
+	sources := p.recoverySources(zone, requestRange)
+	if len(sources) == 0 {
+		recoveryFromContext(ctx).noSource()
+		p.timing.countRequest(requestRange, common.ZONE_CTX, requestNoSources)
+		return nil, nil
+	}
+	// Keep one dispatched range per poll to leave room for other routes.
+	req, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+	value, err := p.ask(req, sources[0], zone, tip.Hash(), []*types.WorkObjectBlockView{})
+	stop()
+	if err != nil {
+		return nil, nil
+	}
+	if linkedSuccessors(tip, value) == nil {
+		recoveryFromContext(ctx).rejectedView()
+		p.timing.countRequest(requestRange, common.ZONE_CTX, requestRejectedView)
+		return nil, nil
+	}
+	recovery := recoveryFromContext(ctx).recovery
+	for _, view := range value.([]*types.WorkObjectBlockView)[1:] {
+		if recovery != nil {
+			if recovery.provisional >= recoveryPositionLimit || !recovery.followsLane(view.WorkObject) {
+				break
+			}
+			if recovery.candidates[view.Hash()] != nil {
+				return view.WorkObject, nil
+			}
+		}
+		if err := f.accept(ctx, view.WorkObject, p.frontierFetch); err != nil {
+			if hardFrontierLimit(err) {
+				return nil, frontierRecoveryRequired(view.WorkObject, err)
+			}
+			return view.WorkObject, nil
+		}
+		if recovery != nil {
+			recovery.spendPosition(view.WorkObject)
+			if recovery.reachedNewBridge(f) {
+				break
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (f *publicFrontier) orderedObservations(observations map[common.Hash]*types.WorkObject) []*types.WorkObject {
+	ordered := make([]*types.WorkObject, 0, len(observations))
+	for _, candidate := range observations {
+		ordered = append(ordered, candidate)
+	}
+	slices.SortFunc(ordered, func(a, b *types.WorkObject) int {
+		aKnown := f.get(common.ZONE_CTX, a.ParentHash(common.ZONE_CTX)) != nil
+		bKnown := f.get(common.ZONE_CTX, b.ParentHash(common.ZONE_CTX)) != nil
+		if aKnown != bKnown {
+			if aKnown {
+				return -1
+			}
+			return 1
+		}
+		aHeight, bHeight := a.NumberU64(common.ZONE_CTX), b.NumberU64(common.ZONE_CTX)
+		if aHeight < bHeight {
+			return -1
+		}
+		if aHeight > bHeight {
+			return 1
+		}
+		aHash, bHash := a.Hash(), b.Hash()
+		return bytes.Compare(aHash[:], bHash[:])
+	})
+	return ordered
+}
+
+// resumeRecoveryOrder keeps the unserved candidate first even when optional
+// retrieval changes the set. A removed candidate falls back to stock ordering.
+func resumeRecoveryOrder(ordered []*types.WorkObject, resumeAt common.Hash) []*types.WorkObject {
+	if i := slices.IndexFunc(ordered, func(w *types.WorkObject) bool { return w.Hash() == resumeAt }); i > 0 {
+		return slices.Concat(ordered[i:], ordered[:i])
+	}
+	return ordered
+}
+
+// settleDepth runs two fair passes over the eligible candidates in one
+// terminal window. A recovery-scoped context also carries the final dispatch
+// reservation and the episode's attempt counter.
+func (p *publicPeers) settleDepth(ctx context.Context, f *publicFrontier, ordered []*types.WorkObject,
+	depthWait map[common.Hash]*frontierDepthError, resolve func(common.Hash)) error {
+	final, stop := context.WithTimeout(ctx, frontierFinalRecoveryTime)
+	defer stop()
+	deadline, _ := final.Deadline()
+	workState := recoveryFromContext(ctx)
+	recovery := workState.recovery
+	failures := make(map[common.Hash]error)
+	settled := make(map[common.Hash]bool)
+	// A graph hit was fully verified on another walk. Removing its pending
+	// record is bookkeeping, with no transport or candidate retry.
+	reconcileVerified := func() {
+		if recovery == nil {
+			return
+		}
+		for _, w := range ordered {
+			hash := w.Hash()
+			if candidate := recovery.candidates[hash]; !settled[hash] && candidate != nil && f.get(common.ZONE_CTX, hash) != nil {
+				recovery.clearRetrieved(candidate)
+				resolve(hash)
+				settled[hash] = true
+			}
+		}
+	}
+	for pass := 0; pass < 2 && final.Err() == nil; pass++ {
+		reconcileVerified()
+		eligible := make([]*types.WorkObject, 0, len(ordered))
+		for _, w := range ordered {
+			hash := w.Hash()
+			if settled[hash] {
+				continue
+			}
+			if recovery != nil {
+				candidate := recovery.candidates[hash]
+				if candidate != nil && recovery.exactReady(f, w, candidate) {
+					eligible = append(eligible, w)
+				}
+			} else if depth := depthWait[hash]; depth != nil && f.get(common.ZONE_CTX, depth.bridge) != nil {
+				eligible = append(eligible, w)
+			}
+		}
+		if len(eligible) == 0 {
+			break
+		}
+		probeDeadline := time.Time{}
+		probeDispatchLimit := 0
+		if recovery != nil {
+			recovery.finalPasses++
+			if pass == 0 && len(eligible) > 1 {
+				// Preserve one full-sized finishing opportunity inside the
+				// shared deadline. Probe the other eligible paths briefly
+				// first. Give the saved ordinary cursor the finishing turn
+				// when it is eligible, otherwise use the last stable entry.
+				if chosen := slices.IndexFunc(eligible, func(w *types.WorkObject) bool { return w.Hash() == recovery.resumeAt }); chosen >= 0 {
+					finish := eligible[chosen]
+					copy(eligible[chosen:], eligible[chosen+1:])
+					eligible[len(eligible)-1] = finish
+				}
+				probeDeadline = time.Now().Add(time.Until(deadline) / 6)
+				probeDispatchLimit = recovery.finalDispatches + (recoveryFinalDispatch-recovery.finalDispatches)/5
+			}
+		}
+		for i, w := range eligible {
+			if final.Err() != nil || workState.timeExpired() || recovery != nil && (recovery.attempts >= recoveryAttemptLimit || recovery.finalDispatches >= recoveryFinalDispatch) {
+				break
+			}
+			budget := time.Until(deadline) / time.Duration(len(eligible)-i)
+			attemptState := workState
+			hash := w.Hash()
+			if recovery != nil {
+				attemptState.candidate = recovery.candidates[hash]
+				if beforeFinisher := len(eligible) - i - 1; !probeDeadline.IsZero() && beforeFinisher > 0 {
+					if recovery.finalDispatches >= probeDispatchLimit || !time.Now().Before(probeDeadline) {
+						continue
 					}
-					return view.WorkObject, nil
+					budget = time.Until(probeDeadline) / time.Duration(beforeFinisher)
+					attemptState.dispatchCeiling = recovery.finalDispatches + (probeDispatchLimit-recovery.finalDispatches)/beforeFinisher
+					if attemptState.dispatchCeiling == recovery.finalDispatches {
+						continue
+					}
+				}
+				recovery.attempts++
+				attemptState.candidate.lastAttempt = recovery.attempts
+			}
+			attempt, cancel := context.WithTimeout(final, budget)
+			if recovery != nil {
+				attempt = context.WithValue(attempt, recoveryWorkKey{}, attemptState)
+			}
+			err := p.followRecoveryPath(attempt, f, w, unscreenedOrder)
+			cancel()
+			switch {
+			case err == nil:
+				if recovery != nil {
+					recovery.clearRetrieved(recovery.candidates[hash])
+				}
+				resolve(hash)
+				settled[hash] = true
+			case hardFrontierLimit(err):
+				return frontierRecoveryRequired(w, err)
+			default:
+				failures[hash] = err
+				if recovery != nil {
+					recovery.candidates[hash].last = err
 				}
 			}
 		}
-		// Leave time for the exact-by-hash fallback.
-		return nil, nil
 	}
-	return nil, nil
+	if recovery != nil {
+		reconcileVerified()
+		return nil // The episode reports any remaining observations and diagnostics.
+	}
+	for _, w := range ordered {
+		if depth := depthWait[w.Hash()]; depth != nil {
+			if err := failures[w.Hash()]; err != nil {
+				return frontierRecoveryRequired(w, err)
+			}
+			return frontierRecoveryRequired(w, depth)
+		}
+	}
+	return nil
 }
 
 func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, backend *miningBackend,
@@ -186,12 +416,67 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 	observations := make(map[common.Hash]*types.WorkObject)
 	sizes := make(map[common.Hash]int)
 	pendingBytes := 0
+	var episode *frontierRecovery
 	nextPoll := time.Time{}
 	startup := backend.now().Add(90 * time.Second)
 	started, observed, lastReady := false, false, false
+	defer func() {
+		if len(observations) != 0 {
+			backend.setFrontierReady(false, frontierUnresolved)
+		}
+		if episode != nil && !episode.reported {
+			episode.report(backend.now(), "unresolved stop", backend.window.Head(), len(observations))
+		}
+	}()
+	settleSelection := func(episode *frontierRecovery) error {
+		heads, _ := f.best()
+		changed := heads[2] != backend.window.Head().Hash()
+		if changed {
+			if episode != nil && episode.checkpoints >= recoveryCheckpointLimit {
+				return errors.New("recovery checkpoint allowance exhausted")
+			}
+			backend.setFrontierReady(false, frontierInstalling)
+			if err := f.selectWindow(backend.window); err != nil {
+				return err
+			}
+			backend.frontierPhase.Store(uint32(frontierPersisting))
+		}
+		if (changed || episode != nil) && started && len(observations) == 0 && core.PublicMiningHeadFresh(backend.window.Head(), backend.now()) {
+			backend.lockFrontier()
+			backend.localSettled = true
+			backend.endSettlementLocked()
+			backend.timing.transition(backend.ready, backend.localSettled)
+			backend.mu.Unlock()
+		}
+		if !changed {
+			return nil
+		}
+		if episode != nil {
+			episode.installed++
+			episode.checkpoints++
+			if episode.firstInstallation.IsZero() {
+				episode.firstInstallation = backend.now()
+			}
+		}
+		save := p.timing.start()
+		err := checkpoint()
+		p.timing.finish(timingCheckpoint, save)
+		if err != nil {
+			return err
+		}
+		if !started {
+			backend.frontierPhase.Store(uint32(frontierStartup))
+			if err := startStratum(); err != nil {
+				return err
+			}
+			started = true
+			backend.timing.activate(backend.ready, backend.localSettled)
+		}
+		return nil
+	}
 	for ctx.Err() == nil {
 		now := backend.now()
-		if !started && now.After(startup) {
+		if !started && episode == nil && now.After(startup) {
 			return errors.New("no verified successor of the reviewed Prime frontier at startup")
 		}
 		if !core.PublicMiningHeadFresh(backend.window.Head(), now) {
@@ -199,13 +484,16 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 		}
 		wait, stop := context.WithTimeout(ctx, 2*time.Second)
 		var reception timingSpan
-		if len(observations) != 0 {
+		if episode != nil {
 			reception = p.timing.start()
 		}
 		msg, _ := next(wait)
 		stop()
 		if !reception.at.IsZero() {
 			p.timing.finish(timingPendingSubscription, reception)
+		}
+		if ctx.Err() != nil {
+			break
 		}
 		screen := p.timing.start()
 		w := p.observedFrontierBlock(msg, backend.now())
@@ -218,9 +506,16 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 				p.timing.countDuplicateObservation(false)
 				return unscreenedOrder, nil
 			}
-			if observations[w.Hash()] != nil {
+			hash := w.Hash()
+			previous := observations[hash]
+			var replacement *recoveryCandidate
+			if previous != nil {
 				p.timing.countDuplicateObservation(true)
-				return unscreenedOrder, nil
+				replacement = episode.candidates[hash]
+				if !replacement.tipBodyRejected || previous.SealHash() != w.SealHash() ||
+					previous.NumberU64(common.ZONE_CTX) != w.NumberU64(common.ZONE_CTX) {
+					return unscreenedOrder, nil
+				}
 			}
 			// A block strictly before the reviewed Prime coincidence cannot
 			// compete in this descendant graph. A different block at the
@@ -232,6 +527,14 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 					loggedHistorical = true
 				}
 				return unscreenedOrder, nil
+			}
+			if err := core.VerifyPublicMiningCommitment(w); err != nil {
+				return unscreenedOrder, nil
+			}
+			if replacement != nil {
+				if err := f.verify.ScreenZoneBody(w); err != nil {
+					return unscreenedOrder, nil
+				}
 			}
 			order, err := f.order(w)
 			if err != nil {
@@ -245,167 +548,194 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 				return unscreenedOrder, err
 			}
 			size := proto.Size(wire)
-			if len(observations) >= core.PublicMiningHistory || size > frontierBytes-pendingBytes {
+			oldSize := sizes[hash]
+			if replacement != nil {
+				oldWire, err := previous.ConvertToBlockView().ProtoEncode()
+				if err != nil {
+					return unscreenedOrder, err
+				}
+				if proto.Equal(wire, oldWire) {
+					return unscreenedOrder, nil
+				}
+			}
+			if (replacement == nil && len(observations) >= core.PublicMiningHistory) || size-oldSize > frontierBytes-pendingBytes {
 				return unscreenedOrder, frontierRecoveryRequired(w, errors.New("pending observation budget exhausted"))
 			}
-			observations[w.Hash()] = w
-			sizes[w.Hash()] = size
-			pendingBytes += size
+			if episode == nil {
+				episode = newFrontierRecovery(backend.now(), backend.window.Head())
+			}
+			if size-oldSize > frontierBytes-pendingBytes-episode.retrievedBytes {
+				// Announcements take precedence over optional retrieval
+				// continuations. The observations themselves remain pending.
+				for _, candidate := range episode.candidates {
+					episode.clearRetrieved(candidate)
+				}
+			}
+			if replacement == nil {
+				episode.candidates[hash] = &recoveryCandidate{}
+			} else {
+				replacement.tipBodyRejected = false
+			}
+			observations[hash] = w
+			sizes[hash] = size
+			pendingBytes += size - oldSize
+			episode.pendingBytes = pendingBytes
+			episode.measure(f, len(observations), pendingBytes)
 			backend.setFrontierReady(false, frontierUnresolved)
 			backend.observePending(len(observations))
 			return order, nil
 		}
+		first := episode == nil
 		tipOrder, err := add(w)
 		if err != nil {
 			return err
 		}
-		previous := backend.window.Head()
-		before := previous.Hash()
-		settleSelection := func(resolved bool) error {
+		before := backend.window.Head().Hash()
+		// Idle look-ahead has no unresolved evidence and no recovery episode.
+		// If it discovers an unresolved successor, the first recovery round
+		// below starts after that observation enters the pending set.
+		if episode == nil && !backend.now().Before(nextPoll) {
+			work, cancel := context.WithTimeout(ctx, 12*time.Second)
 			heads, _ := f.best()
-			head := backend.window.Head()
-			changed := heads[2] != head.Hash()
-			if changed {
-				backend.setFrontierReady(false, frontierInstalling)
-				if err := f.selectWindow(backend.window); err != nil {
-					return err
-				}
-				head = backend.window.Head()
-				backend.frontierPhase.Store(uint32(frontierPersisting))
-			}
-			// Settle the verified suffix when observations resolve, even when
-			// the installed winner stays the same. Local credit is independent
-			// of issuance readiness and the optional look-ahead.
-			if (changed || resolved) && started && len(observations) == 0 && core.PublicMiningHeadFresh(head, backend.now()) {
-				backend.lockFrontier()
-				backend.localSettled = true
-				backend.endSettlementLocked()
-				backend.timing.transition(backend.ready, backend.localSettled)
-				backend.mu.Unlock()
-			}
-			if !changed {
-				return nil
-			}
-			save := p.timing.start()
-			err := checkpoint()
-			p.timing.finish(timingCheckpoint, save)
+			tip := f.get(common.ZONE_CTX, heads[common.ZONE_CTX])
+			err := p.lookAhead(work, f, tip, !core.PublicMiningHeadFresh(tip, backend.now()), add)
+			cancel()
 			if err != nil {
-				backend.setReady(false)
 				return err
-			}
-			if !started {
-				backend.frontierPhase.Store(uint32(frontierStartup))
-				if err := startStratum(); err != nil {
-					return err
-				}
-				started = true
-				backend.timing.activate(backend.ready, backend.localSettled)
-			}
-			return nil
-		}
-		work, cancel := context.WithTimeout(ctx, 12*time.Second)
-		backend.frontierPhase.Store(uint32(frontierVerifying))
-		resolved := false
-		var tried common.Hash
-		if w != nil && observations[w.Hash()] != nil &&
-			w.NumberU64(2) <= previous.NumberU64(2)+core.PublicMiningBootstrapDepth {
-			tried = w.Hash()
-			exact, stop := context.WithTimeout(work, 5*time.Second)
-			err := f.followScreenedPath(exact, w, p.frontierFetch, tipOrder)
-			stop()
-			if err != nil {
-				log.Printf("public branch pending hash=%s height=%d: %v", w.Hash(), w.NumberU64(2), err)
-				if hardFrontierLimit(err) {
-					cancel()
-					return frontierRecoveryRequired(w, err)
-				}
-			} else {
-				delete(observations, w.Hash())
-				pendingBytes -= sizes[w.Hash()]
-				delete(sizes, w.Hash())
-				observed, resolved = true, true
-			}
-		}
-		// Install a completely resolved observed frontier before unrelated
-		// look-ahead. Notification and publication still wait for readiness.
-		if started && len(observations) == 0 {
-			if err := settleSelection(resolved); err != nil {
-				cancel()
-				return err
-			}
-		}
-		// A fresh, fully resolved observation already settled the stock
-		// selection. Reach the existing readiness decision before optional
-		// I/O, even if selection kept the incumbent or replaced its height.
-		// The poll stays due for the next quiet or unresolved iteration.
-		settledObservation := started && resolved && len(observations) == 0 &&
-			core.PublicMiningHeadFresh(backend.window.Head(), backend.now())
-		if !settledObservation && !backend.now().Before(nextPoll) {
-			heads, _ := f.best()
-			tip := f.get(2, heads[2])
-			target := firstForwardObservation(observations, tip.NumberU64(2))
-			if target > tip.NumberU64(2)+core.PublicMiningBootstrapDepth || !core.PublicMiningHeadFresh(tip, backend.now()) {
-				candidate, err := p.frontierRange(work, f, tip)
-				if err != nil {
-					cancel()
-					return err
-				}
-				if _, err := add(candidate); err != nil {
-					cancel()
-					return err
-				}
-			}
-			heads, _ = f.best()
-			tip = f.get(2, heads[2])
-			if successor, err := p.pollFrontier(work, tip.NumberU64(2)+1); err == nil {
-				if _, err := add(successor); err != nil {
-					cancel()
-					return err
-				}
 			}
 			nextPoll = backend.now().Add(4 * time.Second)
 		}
-		backend.frontierPhase.Store(uint32(frontierVerifying))
-		for hash, candidate := range observations {
-			if work.Err() != nil {
-				break
-			}
-			if hash == tried {
-				p.timing.countPathRetry()
-			}
-			err := f.followPath(work, candidate, p.frontierFetch)
-			if hardFrontierLimit(err) {
-				cancel()
-				return frontierRecoveryRequired(candidate, err)
-			}
-			if errors.Is(err, errFrontierDepth) {
-				heads, _ := f.best()
-				advanced := f.get(2, heads[2]).NumberU64(2)
-				if advanced <= previous.NumberU64(2) || candidate.NumberU64(2) <= advanced {
-					cancel()
-					return frontierRecoveryRequired(candidate, err)
+		if episode != nil {
+			episode.replaceTip = add
+			episode.measure(f, len(observations), pendingBytes)
+			resolve := func(hash common.Hash) {
+				if candidate := episode.candidates[hash]; candidate != nil {
+					episode.countVerifiedPrefix(candidate, observations[hash])
+					episode.clearRetrieved(candidate)
 				}
-				// A bounded range or verified successor made forward progress.
-				// Give that existing recovery path another iteration.
-			}
-			if err == nil {
+				delete(episode.candidates, hash)
 				delete(observations, hash)
 				pendingBytes -= sizes[hash]
+				episode.pendingBytes = pendingBytes
 				delete(sizes, hash)
 				observed = true
 			}
+			ordered := resumeRecoveryOrder(f.orderedObservations(observations), episode.resumeAt)
+			exactReady := false
+			preProgress := episode.relevant
+			for _, candidate := range ordered {
+				state := episode.candidates[candidate.Hash()]
+				if (!first || state.last != nil) && episode.exactReady(f, candidate, state) {
+					exactReady = true
+				}
+			}
+			reason := episode.exhausted(backend.now(), exactReady)
+			if reason == "" && (exactReady && episode.exact < recoveryExactLimit || !backend.now().Before(episode.next)) {
+				work, cancel := episode.work(ctx, backend.now, false)
+				backend.frontierPhase.Store(uint32(frontierVerifying))
+				beforeProgress := preProgress
+				beforeForward := episode.provisional
+				exactOnly := exactReady && episode.exact < recoveryExactLimit
+				if exactOnly {
+					episode.exact++
+				} else {
+					episode.optional++
+				}
+				var tried common.Hash
+				if first && w != nil && len(observations) == 1 && observations[w.Hash()] != nil &&
+					w.NumberU64(2) <= backend.window.Head().NumberU64(2)+core.PublicMiningBootstrapDepth {
+					tried = w.Hash()
+					exact, stop := context.WithTimeout(work, 5*time.Second)
+					err := p.tryRecovery(exact, f, episode, w, tipOrder, resolve)
+					stop()
+					if err != nil {
+						cancel()
+						return err
+					}
+				}
+				if !exactOnly && len(observations) != 0 && episode.provisional < recoveryPositionLimit {
+					tip := episode.lane
+					target := firstForwardObservation(observations, tip.NumberU64(2))
+					tryRange := target > tip.NumberU64(2)+core.PublicMiningBootstrapDepth || !core.PublicMiningHeadFresh(tip, backend.now())
+					if err := p.lookAhead(work, f, tip, tryRange, add); err != nil {
+						cancel()
+						return err
+					}
+				}
+				// Resnapshot after retrieval, which may have added a competitor.
+				if !exactOnly || tried != (common.Hash{}) {
+					ordered = resumeRecoveryOrder(f.orderedObservations(observations), episode.resumeAt)
+				}
+				// Round budgets are shared among runnable observations. A
+				// slow candidate leaves both its continuation and the next
+				// candidate's place available across work slices.
+				runnable := func(candidate *types.WorkObject) bool {
+					hash := candidate.Hash()
+					state := episode.candidates[hash]
+					return state != nil && hash != tried && (!exactOnly && state.depth == nil || episode.exactReady(f, candidate, state))
+				}
+				episode.resumeAt = common.Hash{}
+				if len(ordered) > 1 {
+					episode.resumeAt = ordered[1].Hash()
+				}
+				deadline, _ := work.Deadline()
+				for i, candidate := range ordered {
+					if !runnable(candidate) {
+						continue
+					}
+					if work.Err() != nil || recoveryFromContext(work).timeExpired() {
+						episode.resumeAt = candidate.Hash()
+						break
+					}
+					remaining := 1
+					for _, nextCandidate := range ordered[i+1:] {
+						if runnable(nextCandidate) {
+							remaining++
+						}
+					}
+					budget := time.Until(deadline) / time.Duration(remaining)
+					attempt, stop := context.WithTimeout(work, budget)
+					err := p.tryRecovery(attempt, f, episode, candidate, unscreenedOrder, resolve)
+					stop()
+					if err != nil {
+						cancel()
+						return err
+					}
+				}
+				cancel()
+				if !exactOnly {
+					episode.next = backend.now().Add(4 * time.Second)
+				}
+				exactReady = false
+				for hash, pending := range observations {
+					state := episode.candidates[hash]
+					if episode.exactReady(f, pending, state) {
+						exactReady = true
+					}
+				}
+				if episode.relevant == beforeProgress && episode.provisional == beforeForward {
+					episode.unsuccessful++
+				}
+				reason = episode.exhausted(backend.now(), exactReady)
+			}
+			if reason != "" && len(observations) != 0 {
+				ordered = f.orderedObservations(observations)
+				if err := p.finalRecovery(ctx, f, backend, episode, ordered, resolve, reason); err != nil {
+					return err
+				}
+			}
 		}
-		cancel()
-		if len(observations) != 0 {
-			backend.frontierPhase.Store(uint32(frontierUnresolved))
-		}
-		prune := p.timing.start()
 		f.pruneRetaining(observations)
-		p.timing.finish(timingPrune, prune)
-		heads, _ := f.best()
-		if err := settleSelection(false); err != nil {
+		if err := settleSelection(episode); err != nil {
 			return err
 		}
+		if episode != nil && len(observations) == 0 {
+			episode.measure(f, 0, 0)
+			episode.report(backend.now(), "settled", backend.window.Head(), 0)
+			nextPoll = episode.next
+			episode = nil
+		}
+		heads, _ := f.best()
 		// A received height is a retrieval hint. Stock selection and the
 		// unresolved-candidate fence decide whether mining can resume.
 		ready := started && observed && len(observations) == 0 && core.PublicMiningHeadFresh(backend.window.Head(), backend.now())

@@ -375,6 +375,9 @@ func (b *miningBackend) endSettlementLocked() {
 }
 
 func main() {
+	if err := awaitManagedStart(); err != nil {
+		log.Fatal(err)
+	}
 	// The standalone miner's foreground or managed supervisor owns log retention.
 	quailog.Global.SetOutput(os.Stderr)
 	if handled, err := dispatchLauncher(os.Args[1:]); handled {
@@ -426,7 +429,16 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	}
-	peerConfig, err := peerFlags.prepare(*checkpoint, *discoveryDir, *identityFile, time.Now())
+	checkpointState := *checkpoint
+	if checkpointState != "" && *discoveryDir == "" {
+		owner, ownedPath, err := ownCheckpointDirectory(checkpointState)
+		if err != nil {
+			return err
+		}
+		defer owner.Close()
+		checkpointState = ownedPath
+	}
+	peerConfig, err := peerFlags.prepare(checkpointState, *discoveryDir, *identityFile, time.Now())
 	if err != nil {
 		return err
 	}
@@ -468,18 +480,12 @@ func run() error {
 	if !*autoAnchor && (*height < 16 || *height > 1<<53 || !hashText.MatchString(*hash)) {
 		return errors.New("require reviewed -prime-knot-zone-height, -prime-knot-hash")
 	}
-	if *checkpoint != "" {
-		info, err := os.Lstat(*checkpoint)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-			return errors.New("checkpoint directory must exist and be private")
-		}
-	}
 	var floor uint64
 	if *autoAnchor {
-		if err := checkAutomaticRecovery(*checkpoint); err != nil {
+		if err := checkAutomaticRecovery(checkpointState); err != nil {
 			return err
 		}
-		floor, err = automaticFloor(*checkpoint)
+		floor, err = automaticFloor(checkpointState)
 		if err != nil {
 			return err
 		}
@@ -554,7 +560,7 @@ func run() error {
 	if err != nil {
 		var review *reviewedFrontierError
 		if *autoAnchor && (errors.As(err, &review) || hardFrontierLimit(err) || errors.Is(err, errFrontierDepth)) {
-			err = errors.Join(err, recordReviewRequired(*checkpoint))
+			err = errors.Join(err, recordReviewRequired(checkpointState))
 		}
 		return err
 	}
@@ -562,7 +568,7 @@ func run() error {
 		return err
 	}
 	if *autoAnchor {
-		if err := saveFrontierCheckpoint(*checkpoint, anchor, *height, window.Headers(), frontier); err != nil {
+		if err := saveFrontierCheckpoint(checkpointState, anchor, *height, window.Headers(), frontier); err != nil {
 			return fmt.Errorf("persist automatic verified startup checkpoint: %w", err)
 		}
 	}
@@ -625,12 +631,12 @@ func run() error {
 		logPilotAccounting(server, pilot, started, backend.timing)
 	}()
 	checkpointVerified := func() error {
-		if *checkpoint == "" {
+		if checkpointState == "" {
 			return nil
 		}
-		return saveFrontierCheckpoint(*checkpoint, anchor, *height, window.Headers(), frontier)
+		return saveFrontierCheckpoint(checkpointState, anchor, *height, window.Headers(), frontier)
 	}
-	if err := recordReviewRequired(*checkpoint); err != nil {
+	if err := recordReviewRequired(checkpointState); err != nil {
 		return fmt.Errorf("record recovery boundary: %w", err)
 	}
 	err = public.followFrontiers(ctx, frontier, backend, checkpointVerified, server.Start, public.blocks.Next)
@@ -641,7 +647,7 @@ func run() error {
 	if phase == frontierUnresolved || phase == frontierUnresolvedCompetition || phase == frontierVerifying {
 		return errors.New("reviewed frontier required: stopped with unresolved frontier evidence")
 	}
-	return clearReviewRequired(*checkpoint)
+	return clearReviewRequired(checkpointState)
 }
 
 func serveStratum(ctx context.Context, public *publicPeers, backend *miningBackend, config stratum.StratumConfig,

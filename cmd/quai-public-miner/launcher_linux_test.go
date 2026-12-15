@@ -124,6 +124,10 @@ func TestLauncherStaleIdentityCannotSignal(t *testing.T) {
 // TestMain only dispatches the explicitly marked synthetic background supervisor.
 // It never starts a real miner or accesses the operator's runtime configuration.
 func TestMain(m *testing.M) {
+	if err := awaitManagedStart(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if os.Getenv("QUAI_LAUNCHER_TEST_CHILD") == "1" && len(os.Args) > 1 && os.Args[1] == "__managed-run" {
 		_, err := dispatchLauncher(os.Args[1:])
 		if err != nil {

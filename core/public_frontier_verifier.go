@@ -60,6 +60,40 @@ func (v *PublicFrontierVerifier) Close() {
 	}
 }
 
+// VerifyPublicMiningCommitment authenticates a work object's header and parent
+// commitment without admitting the object or verifying its consensus ancestry.
+func VerifyPublicMiningCommitment(w *types.WorkObject) error {
+	if w == nil || w.WorkObjectHeader() == nil || w.Header() == nil {
+		return errors.New("missing public work object header")
+	}
+	h := w.WorkObjectHeader()
+	if h.KawpowActivationHappened() && !h.IsTransitionProgPowBlock() && h.AuxPow() == nil {
+		return errors.New("missing public work object AuxPow")
+	}
+	if h.HeaderHash() != w.Header().Hash() {
+		return ErrHeaderHashMismatch
+	}
+	return verifyAuxPowBinding(h)
+}
+
+// ScreenZoneBody checks stock wire-body commitments without admitting a block.
+func (v *PublicFrontierVerifier) ScreenZoneBody(w *types.WorkObject) error {
+	hc := v.chains[common.ZONE_CTX]
+	return (&BlockValidator{config: hc.config, hc: hc}).SanityCheckWorkObjectBlockViewBody(w)
+}
+
+// PublicFrontierBodyError identifies the context whose full body checks failed.
+type PublicFrontierBodyError struct {
+	Context int
+	Err     error
+}
+
+func (e *PublicFrontierBodyError) Error() string {
+	return fmt.Sprintf("stock ValidateBody context %d: %v", e.Context, e.Err)
+}
+
+func (e *PublicFrontierBodyError) Unwrap() error { return e.Err }
+
 func (v *PublicFrontierVerifier) Order(w *types.WorkObject) (int, error) {
 	if w == nil || w.WorkObjectHeader() == nil || w.Header() == nil ||
 		w.UncleHash() != types.CalcUncleHash(w.Uncles()) ||
@@ -109,7 +143,7 @@ func (v *PublicFrontierVerifier) verify(w *types.WorkObject, ctx int, afterKnot 
 		return fmt.Errorf("stock VerifyHeader context %d: %w", ctx, err)
 	}
 	if err := (&BlockValidator{config: hc.config, hc: hc}).ValidateBody(w); err != nil {
-		return fmt.Errorf("stock ValidateBody context %d: %w", ctx, err)
+		return &PublicFrontierBodyError{Context: ctx, Err: err}
 	}
 	return nil
 }

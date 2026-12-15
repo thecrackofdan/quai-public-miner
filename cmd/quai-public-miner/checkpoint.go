@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dominant-strategies/go-quai/common"
 	"github.com/dominant-strategies/go-quai/core"
@@ -14,7 +15,24 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const checkpointLimit = 32 << 20
+const (
+	checkpointLimit = 32 << 20
+	checkpointFile  = "verified-window.json"
+	proposalFile    = "proposal.txt"
+)
+
+// Recovery files and temporary names are reserved even in another invocation's
+// directory. Non-recovery writers must never use them as output names.
+func checkNonRecoveryOutput(path string) error {
+	name := filepath.Base(path)
+	switch {
+	case name == checkpointFile, name == reviewRequiredFile, name == proposalFile,
+		strings.HasPrefix(name, ".verified-"), strings.HasPrefix(name, ".review-required-"):
+		return errors.New("output name is reserved for recovery state")
+	default:
+		return nil
+	}
+}
 
 type checkpointContextObject struct {
 	Context int    `json:"context"`
@@ -111,7 +129,7 @@ func saveFrontierCheckpoint(dir string, anchor common.Hash, height uint64, histo
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), filepath.Join(dir, "verified-window.json")); err != nil {
+	if err := os.Rename(f.Name(), filepath.Join(dir, checkpointFile)); err != nil {
 		return err
 	}
 	parent, err := os.Open(dir)

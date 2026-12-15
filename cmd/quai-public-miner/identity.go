@@ -12,6 +12,9 @@ import (
 )
 
 func loadPeerIdentity(path string) (crypto.PrivKey, error) {
+	if err := checkNonRecoveryOutput(path); err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(path)
 	parent, err := os.Lstat(dir)
 	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0077 != 0 {

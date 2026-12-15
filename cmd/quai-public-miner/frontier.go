@@ -88,7 +88,13 @@ func getExact(ctx context.Context, fetch frontierFetch, axis int, hash common.Ha
 		return nil, err
 	}
 	if w == nil || w.WorkObjectHeader() == nil || w.Header() == nil || !w.Location().Equal(zone) ||
-		w.Hash() != hash || w.NumberU64(axis) != height || w.Header().Hash() != w.WorkObjectHeader().HeaderHash() {
+		w.NumberU64(axis) != height {
+		return nil, errors.New("context reply does not match exact hash, height and block binding")
+	}
+	if err := core.VerifyPublicMiningCommitment(w); err != nil {
+		return nil, fmt.Errorf("exact context reply commitment: %w", err)
+	}
+	if w.Hash() != hash {
 		return nil, errors.New("context reply does not match exact hash, height and block binding")
 	}
 	return w, nil
@@ -285,14 +291,41 @@ func (f *publicFrontier) acceptScreened(ctx context.Context, w *types.WorkObject
 			return err
 		}
 	}
+	f.timing.finish(timingVerifiedAdmission, verify)
+	if work := recoveryFromContext(ctx); work.recovery != nil {
+		work.recovery.admissions++
+		work.recovery.peakGraph = max(work.recovery.peakGraph, len(f.objects))
+		work.recovery.peakGraphBytes = max(work.recovery.peakGraphBytes, f.bytes)
+		if work.recovery.firstAdmission.IsZero() {
+			work.recovery.firstAdmission = work.now()
+		}
+	}
 	return nil
 }
+
+// frontierDepthError names the exact bridge at the end of the bounded walk.
+type frontierDepthError struct {
+	bridge common.Hash
+	height uint64
+}
+
+func (e *frontierDepthError) Error() string { return errFrontierDepth.Error() }
+
+func (e *frontierDepthError) Unwrap() error { return errFrontierDepth }
 
 func (f *publicFrontier) followPath(ctx context.Context, tip *types.WorkObject, fetch frontierFetch) error {
 	return f.followScreenedPath(ctx, tip, fetch, unscreenedOrder)
 }
 
 func (f *publicFrontier) followScreenedPath(ctx context.Context, tip *types.WorkObject, fetch frontierFetch, tipOrder int) error {
+	if err := core.VerifyPublicMiningCommitment(tip); err != nil {
+		return err
+	}
+	work := recoveryFromContext(ctx)
+	if work.candidate != nil && work.candidate.retrievalFloor != f.floor {
+		work.recovery.clearRetrieved(work.candidate)
+		work.candidate.retrievalFloor = f.floor
+	}
 	var backwards []*types.WorkObject
 	h := tip
 	for f.get(2, h.Hash()) == nil {
@@ -300,13 +333,17 @@ func (f *publicFrontier) followScreenedPath(ctx context.Context, tip *types.Work
 			return errFrontierFloor
 		}
 		if len(backwards) == core.PublicMiningHistory {
-			return errFrontierDepth
+			if work.candidate != nil {
+				// The extra reply authenticates the bridge identity only.
+				work.recovery.forgetRetrieved(work.candidate, h.Hash())
+			}
+			return &frontierDepthError{bridge: h.Hash(), height: h.NumberU64(common.ZONE_CTX)}
 		}
 		backwards = append(backwards, h)
 		if f.get(2, h.ParentHash(2)) != nil {
 			break
 		}
-		p, err := getExact(ctx, fetch, 2, h.ParentHash(2), h.NumberU64(2)-1)
+		p, err := work.exactZoneParent(ctx, fetch, h.ParentHash(2), h.NumberU64(2)-1)
 		if err != nil {
 			return err
 		}
@@ -318,7 +355,20 @@ func (f *publicFrontier) followScreenedPath(ctx context.Context, tip *types.Work
 			order = tipOrder
 		}
 		if err := f.acceptScreened(ctx, backwards[i], fetch, order); err != nil {
+			if work.candidate != nil && !errors.Is(err, errFrontierWitnessUnavailable) &&
+				!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				var body *core.PublicFrontierBodyError
+				if i == 0 && errors.As(err, &body) && body.Context == common.ZONE_CTX {
+					work.candidate.tipBodyRejected = true
+				} else {
+					work.recovery.rejectRetrieved(work.candidate, backwards[i].Hash())
+				}
+			}
 			return err
+		}
+		if work.candidate != nil {
+			work.recovery.forgetRetrieved(work.candidate, backwards[i].Hash())
+			work.recovery.countVerifiedPrefix(work.candidate, backwards[i])
 		}
 	}
 	return nil
@@ -387,10 +437,12 @@ func (f *publicFrontier) selectWindow(w *core.PublicMiningWindow) error {
 		return nil
 	}
 	t0 := time.Now()
-	defer f.timing.finish(timingInstallation, f.timing.start())
+	install := f.timing.start()
+	defer f.timing.finish(timingInstallation, install)
 	if err := f.verify.SelectZone(w, heads[2], f.timing.beginWindowLock); err != nil {
 		return err
 	}
+	f.timing.finish(timingFrontierInstalled, install)
 	log.Printf("selected public frontier prime=%s region=%s zone=%s aggregate=%s objects=%d wire_bytes=%d install_ms=%d",
 		heads[0], heads[1], heads[2], score, len(f.objects), f.bytes, time.Since(t0).Milliseconds())
 	return nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,6 +87,7 @@ type publicPeers struct {
 	// The bootstrap and frontier follower own requests serially. Template
 	// subscriptions do not use this request path.
 	lastRequestStart        time.Time
+	lastRecoverySource      [requestOther][common.ZONE_CTX + 1]peer.ID
 	requestClock            func() time.Time
 	requestWait             func(context.Context, time.Duration) error
 	timing                  *frontierTiming
@@ -224,14 +226,7 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 func (p *publicPeers) sources(loc common.Location) []peer.ID {
 	connected := p.host.Network().Peers()
 	ids := make([]peer.ID, 0, 8)
-	var preferred []peer.ID
-	switch loc.Context() {
-	case common.PRIME_CTX:
-		preferred = p.primePeers
-	case common.REGION_CTX:
-		preferred = p.regionPeers
-	}
-	for _, id := range preferred {
+	for _, id := range p.preferredSources(loc) {
 		if slices.Contains(connected, id) {
 			ids = append(ids, id)
 		}
@@ -245,6 +240,53 @@ func (p *publicPeers) sources(loc common.Location) []peer.ID {
 		}
 	}
 	return ids
+}
+
+func (p *publicPeers) preferredSources(loc common.Location) []peer.ID {
+	switch loc.Context() {
+	case common.PRIME_CTX:
+		return p.primePeers
+	case common.REGION_CTX:
+		return p.regionPeers
+	default:
+		return nil
+	}
+}
+
+// recoverySources rotates the connected snapshot before taking the bounded
+// request cohort. Optional discovery and bootstrap source selection are separate.
+func (p *publicPeers) recoverySources(loc common.Location, route requestRoute) []peer.ID {
+	connected := p.host.Network().Peers()
+	if len(connected) == 0 {
+		return nil
+	}
+	preferred := p.preferredSources(loc)
+	compare := func(a, b peer.ID) int {
+		aPreferred, bPreferred := slices.Contains(preferred, a), slices.Contains(preferred, b)
+		if aPreferred != bPreferred {
+			if aPreferred {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a, b)
+	}
+	slices.SortFunc(connected, compare)
+	cursor := p.lastRecoverySource[route][loc.Context()]
+	start := 0
+	if cursor != "" {
+		for i, id := range connected {
+			if compare(id, cursor) > 0 {
+				start = i
+				break
+			}
+		}
+	}
+	sources := make([]peer.ID, min(8, len(connected)))
+	for i := range sources {
+		sources[i] = connected[(start+i)%len(connected)]
+	}
+	return sources
 }
 
 const stockRequestSpacing = 150 * time.Millisecond
@@ -267,7 +309,9 @@ func (p *publicPeers) read(ctx context.Context, id peer.ID, loc common.Location,
 	}
 	route := stockRequestRoute(request, kind)
 	axis := loc.Context()
+	work := recoveryFromContext(ctx)
 	if err := ctx.Err(); err != nil {
+		work.skippedDispatch()
 		p.timing.countRequest(route, axis, pacingOutcome(err))
 		return nil, nil, err
 	}
@@ -280,17 +324,33 @@ func (p *publicPeers) read(ctx context.Context, id peer.ID, loc common.Location,
 		err := wait(ctx, delay)
 		p.timing.finish(timingPacing, pacing)
 		if err != nil {
+			work.skippedDispatch()
 			p.timing.countRequest(route, axis, pacingOutcome(err))
 			return nil, nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		work.skippedDispatch()
 		p.timing.countRequest(route, axis, pacingOutcome(err))
+		return nil, nil, err
+	}
+	if err := work.beforeDispatch(); err != nil {
 		return nil, nil, err
 	}
 	io := p.timing.start()
 	p.lastRequestStart = now()
+	if route < requestOther {
+		p.lastRecoverySource[route][axis] = id
+	}
+	p.timing.countRequest(route, axis, requestDispatched)
 	value, wire, err := p.request(ctx, p.host, id, loc, request, kind)
+	if work.recovery != nil {
+		if err != nil {
+			work.recovery.failures++
+		} else {
+			work.recovery.replies++
+		}
+	}
 	p.timing.finish(timingPeerPrime+timingOperation(axis), io)
 	p.timing.countRequest(route, axis, stockReplyOutcome(err))
 	return value, wire, err

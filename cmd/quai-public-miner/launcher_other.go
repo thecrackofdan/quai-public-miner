@@ -14,3 +14,5 @@ func dispatchLauncher(args []string) (bool, error) {
 	}
 	return false, nil
 }
+
+func awaitManagedStart() error { return nil }

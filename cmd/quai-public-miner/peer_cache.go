@@ -176,8 +176,21 @@ func loadPeerCache(path string, now time.Time) ([]peerCacheEntry, error) {
 // Atomically replace the cache in its private directory. This is a snapshot
 // API, not a multi-writer merge; concurrent saves are last-writer-wins.
 func savePeerCache(path string, entries []peerCacheEntry, now time.Time) error {
-	if _, err := peerCacheFileInfo(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := checkNonRecoveryOutput(path); err != nil {
 		return err
+	}
+	owner, dir, err := ownCheckpointDirectory(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	path = filepath.Join(dir, filepath.Base(path))
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info != nil && (!info.Mode().IsRegular() || info.Mode().Perm() != 0600) {
+		return errors.New("peer cache must be a regular mode-0600 file")
 	}
 	data, err := json.Marshal(normalizePeerCache(entries, now))
 	if err != nil {
@@ -186,7 +199,6 @@ func savePeerCache(path string, entries []peerCacheEntry, now time.Time) error {
 	if len(data) > peerCacheMaxBytes {
 		return errors.New("peer cache exceeds byte limit")
 	}
-	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".peer-cache-*")
 	if err != nil {
 		return err

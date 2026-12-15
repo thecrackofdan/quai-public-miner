@@ -28,14 +28,16 @@ import (
 )
 
 const (
-	launcherName          = "quai-public-miner"
-	launcherLockName      = "miner.lock"
-	launcherMetaName      = "process.json"
-	launcherLogName       = "miner.log"
-	launcherTokenEnv      = "QUAI_PUBLIC_MINER_PROCESS_TOKEN"
-	launcherLogLimit      = 16 << 20
-	launcherLogBackups    = 3
-	launcherMetadataLimit = 64 << 10
+	launcherName           = "quai-public-miner"
+	launcherLockName       = "miner.lock"
+	launcherMetaName       = "process.json"
+	launcherLogName        = "miner.log"
+	launcherTokenEnv       = "QUAI_PUBLIC_MINER_PROCESS_TOKEN"
+	launcherHandoffEnv     = "QUAI_PUBLIC_MINER_START_HANDOFF"
+	launcherHandoffTimeout = 10 * time.Second
+	launcherLogLimit       = 16 << 20
+	launcherLogBackups     = 3
+	launcherMetadataLimit  = 64 << 10
 )
 
 var errLauncherBusy = errors.New("another managed miner is starting or running; use status or stop")
@@ -303,6 +305,34 @@ type launcherProcess struct {
 	Dashboard string `json:"dashboard"`
 }
 
+// The managed child waits before running any command so a fast refusal
+// cannot exit before its supervisor has published its process identity.
+func awaitManagedStart() error {
+	if os.Getenv(launcherHandoffEnv) != "1" {
+		return nil
+	}
+	_ = os.Unsetenv(launcherHandoffEnv)
+	unix.CloseOnExec(3) // Retain the launcher lock only in this miner.
+	unix.CloseOnExec(4)
+	unix.CloseOnExec(5)
+	handoff := os.NewFile(4, "managed start handoff")
+	defer handoff.Close()
+	started := os.NewFile(5, "managed child entry")
+	_, err := started.Write([]byte{1})
+	err = errors.Join(err, started.Close())
+	if err != nil {
+		return fmt.Errorf("signal managed child entry: %w", err)
+	}
+	var start [1]byte
+	if _, err := io.ReadFull(handoff, start[:]); err != nil {
+		return fmt.Errorf("managed start handoff: %w", err)
+	}
+	if start[0] != 1 {
+		return errors.New("invalid managed start handoff")
+	}
+	return nil
+}
+
 func readProcessIdentity(pid int) (processIdentity, error) {
 	if pid <= 1 {
 		return processIdentity{}, errors.New("invalid process ID")
@@ -519,17 +549,32 @@ func superviseLauncher(p launcherPaths, c launcherConfig, args []string, lock, r
 		return err
 	}
 	token := hex.EncodeToString(rawToken[:])
+	handoffRead, handoffWrite, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer handoffRead.Close()
+	defer handoffWrite.Close()
+	childEntryRead, childEntryWrite, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer childEntryRead.Close()
+	defer childEntryWrite.Close()
+	if err := childEntryRead.SetReadDeadline(time.Now().Add(launcherHandoffTimeout)); err != nil {
+		return err
+	}
 	cmd := exec.Command("/proc/self/exe", args...)
 	// Give the miner a private cwd/umask-independent data path and retain the
 	// lock in the actual miner if its supervisor is unexpectedly terminated.
 	cmd.Dir = p.state
-	cmd.ExtraFiles = []*os.File{lock}
+	cmd.ExtraFiles = []*os.File{lock, handoffRead, childEntryWrite}
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, launcherTokenEnv+"=") {
+		if !strings.HasPrefix(entry, launcherTokenEnv+"=") && !strings.HasPrefix(entry, launcherHandoffEnv+"=") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, launcherTokenEnv+"="+token)
+	cmd.Env = append(cmd.Env, launcherTokenEnv+"="+token, launcherHandoffEnv+"=1")
 	cmd.Stdout, cmd.Stderr = output, output
 	// Isolate the foreground miner from terminal signals; supervisor relays
 	// SIGTERM exactly once, avoiding duplicate or inconsistent signal delivery.
@@ -540,11 +585,29 @@ func superviseLauncher(p launcherPaths, c launcherConfig, args []string, lock, r
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	handoffRead.Close()
+	childEntryWrite.Close()
+	// Start can return after the kernel closes the exec-error descriptor,
+	// before the new program can reliably be inspected through procfs.
+	var entered [1]byte
+	_, err = io.ReadFull(childEntryRead, entered[:])
+	childEntryRead.Close()
+	if err != nil || entered[0] != 1 {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if err == nil {
+			err = errors.New("invalid managed child entry signal")
+		}
+		return fmt.Errorf("wait for managed child entry: %w", err)
+	}
 	m, err := readProcessIdentity(cmd.Process.Pid)
 	if err != nil || m.Token != token {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		_ = cmd.Wait()
-		return errors.New("managed miner exited before identity could be established")
+		if err != nil {
+			return fmt.Errorf("establish managed miner identity: %w", err)
+		}
+		return errors.New("managed miner token did not match")
 	}
 	meta := launcherProcess{processIdentity: m, API: c.API, Dashboard: c.Dashboard}
 	if err := writePrivateJSON(filepath.Join(p.state, launcherMetaName), meta); err != nil {
@@ -553,11 +616,18 @@ func superviseLauncher(p launcherPaths, c launcherConfig, args []string, lock, r
 		return err
 	}
 	defer os.Remove(filepath.Join(p.state, launcherMetaName))
+	fmt.Fprintf(output, "managed miner started pid=%d\n", m.PID)
+	_, err = handoffWrite.Write([]byte{1})
+	if err != nil {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = cmd.Wait()
+		return fmt.Errorf("release managed miner: %w", err)
+	}
+	handoffWrite.Close()
 	if ready != nil {
 		fmt.Fprintln(ready, "ready")
 		ready.Close()
 	}
-	fmt.Fprintf(output, "managed miner started pid=%d\n", m.PID)
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
 	select {
@@ -595,7 +665,7 @@ func launchBackground(p launcherPaths, c launcherConfig, args []string, lock *os
 	}
 	write.Close()
 	_ = cmd.Process.Release()
-	_ = read.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = read.SetReadDeadline(time.Now().Add(launcherHandoffTimeout))
 	raw, err := io.ReadAll(io.LimitReader(read, 4096))
 	if err != nil {
 		return fmt.Errorf("managed startup handoff failed: %w; inspect logs/status", err)

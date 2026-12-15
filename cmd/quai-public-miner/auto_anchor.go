@@ -104,7 +104,7 @@ func clearReviewRequired(dir string) error {
 // The old checkpoint is refusal-only evidence. It is never installed as a
 // trusted frontier or used to authorize mining.
 func automaticFloor(dir string) (uint64, error) {
-	path := filepath.Join(dir, "verified-window.json")
+	path := filepath.Join(dir, checkpointFile)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil

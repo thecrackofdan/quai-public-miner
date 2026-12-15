@@ -80,6 +80,9 @@ func validatePeerCachePath(path, checkpoint, proposal, identity string) (string,
 	if err != nil {
 		return "", err
 	}
+	if err := checkNonRecoveryOutput(path); err != nil {
+		return "", err
+	}
 	// Validate the original path first: do not silently accept symlinks,
 	// directories, non-private parents or unsafe existing file modes.
 	info, err := peerCacheFileInfo(path)
