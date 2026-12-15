@@ -6,8 +6,9 @@ Leave the beta.2 executable, review marker, checkpoint and logs in their existin
 
 This requires Linux on x86-64, GNU libc 2.34 or later and kernel pidfd support for managed commands. Install or identify `curl`, `sha256sum`, `jq` and `ss` before the session. Inspect existing bindings and keep the firewall in place.
 
+Open a Bash terminal before pasting the setup block.
+
 ```bash
-bash
 set -euo pipefail
 umask 077
 test "$(uname -s)" = Linux
