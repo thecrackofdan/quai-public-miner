@@ -1,9 +1,9 @@
-# Managed Linux operation (beta.2 prerelease)
+# Managed Linux operation
 
-Managed lifecycle and ephemeral listener tests passed offline. Live managed
-background operation using the public release on the laptop remains an
-outstanding qualification gate; the two-hour hardware run used foreground
-automatic startup.
+The beta.3 candidate passed managed background startup, telemetry readiness and
+graceful shutdown on the development host. Controlled laptop deployment and
+hardware-backed qualification are separate. Follow the [laptop runbook](LAPTOP-BETA3.md)
+to use a separate executable, configuration and state.
 
 The normal public command is:
 

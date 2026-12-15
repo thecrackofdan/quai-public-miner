@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.0-beta.3 — prerelease
+
+- Bounded frontier recovery accounting and authenticated exact-walk continuity.
+- Verified pending-body replacement and local final settlement after the dispatch cap.
+- Protected checkpoint, marker, cache and discovery paths with explicit directory ownership.
+- Two-way managed process start and tested graceful shutdown and restart refusal.
+- Controlled native startup, three-lane job notification and real-paced stock recovery evidence.
+
+Hardware-backed beta.3 submission, public workshare publication, independent wallet
+confirmation, and endurance remain open. See RELEASE-NOTES.md for the qualification scope.
+
 ## v0.1.0-beta.2 — prerelease
 
 - Individual authorized QUAI and Qi payout identities on all mining lanes.

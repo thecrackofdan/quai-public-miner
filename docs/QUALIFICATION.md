@@ -1,3 +1,10 @@
+# Beta.3 qualification
+
+See [beta.3 release notes](../RELEASE-NOTES.md) for completed controlled startup,
+notification, recovery, storage and ownership tests and for the remaining
+hardware, publication, wallet and endurance gates. The entries below describe
+historical qualification for earlier builds.
+
 # Qualification and limits
 
 ## v0.1.0-beta.2 prerelease

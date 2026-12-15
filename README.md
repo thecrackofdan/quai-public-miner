@@ -1,10 +1,10 @@
 # Quai Public Miner
 
-**v0.1.0-beta.2 prerelease** — the exact Linux amd64 executable passed a
-five-worker, two-hour mixed-ledger hardware run, including live automatic
-anchor startup. Public-download clean installation, live managed background
-operation and twelve-hour stability qualification are still pending on the
-laptop. See [qualification and limits](docs/QUALIFICATION.md).
+**v0.1.0-beta.3 prerelease** — controlled native startup, three-lane job
+notifications, bounded recovery, and state-ownership checks passed on Linux
+amd64. Hardware-backed beta.3 mining and endurance remain open.
+See [release qualification](RELEASE-NOTES.md) and the
+[separate-state laptop runbook](docs/LAPTOP-BETA3.md).
 
 A standalone ordinary-workshare miner for Colosseum Zone 0,0. Embedded Stratum
 serves SHA-BCH, Scrypt and KawPoW workers. The client connects to native stock
@@ -19,28 +19,22 @@ are not chain inclusion or wallet payment.
 
 ## Install
 
-Supported public platform: Linux amd64 with GNU libc 2.34 or newer and Linux pidfd support for managed operation. Verify the
-matching release assets before installing. Do not overwrite a running miner;
-stop and preserve its state first.
+Supported platform: Linux amd64, GNU libc 2.34 or later and Linux pidfd
+support for managed operation. Use the [laptop runbook](docs/LAPTOP-BETA3.md)
+to verify the executable and install without overwriting an earlier miner or
+sharing its runtime directory. The release asset and corresponding-source
+archives each have their own checksum manifest.
 
-```bash
-sha256sum -c SHA256SUMS
-install -D -m 755 quai-public-miner-linux-amd64 "$HOME/.local/bin/quai-public-miner"
-export PATH="$HOME/.local/bin:$PATH"
-quai-public-miner -version
-```
-
-To build from corresponding source, use Go 1.24.4 and a C toolchain:
+To build on Linux amd64 from the matching verified source with Go 1.24.4 and GCC:
 
 ```bash
 sha256sum -c SHA256SUMS
 mkdir -p bin
 env GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1 CC=gcc \
   go build -trimpath -buildvcs=false -mod=readonly -o bin/quai-public-miner ./cmd/quai-public-miner
-go test -race ./...
 ```
 
-See [reproducible build and corresponding source](docs/BUILD.md).
+See [reproducible build and qualification tests](docs/BUILD.md).
 
 ## Start mining
 
@@ -177,7 +171,7 @@ work each accepted share represents. Changes in network conditions can affect
 stales and uptime. Compare credited difficulty over equal time windows on
 the same algorithm, alongside rejection reasons and network conditions.
 
-For managed Linux runs, use these beta.2 commands to identify the version,
+For managed Linux runs, use these commands to identify the version,
 check status and collect relevant log excerpts.
 
 ```bash
