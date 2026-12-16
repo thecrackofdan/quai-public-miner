@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"math/big"
+
+	"github.com/dominant-strategies/go-quai/core"
 	"slices"
 	"testing"
 	"time"
@@ -16,49 +17,108 @@ import (
 )
 
 func TestBeta3AdversarialSlowExactCandidate(t *testing.T) {
-	testBeta3AdversarialSlowCandidate(t, false)
+	testBeta3AdversarialSlowCandidate(t)
 }
 
 func TestBeta3AdversarialFinalWindowAfterOrdinaryExpiry(t *testing.T) {
-	testBeta3AdversarialSlowCandidate(t, true)
-}
-
-func testBeta3AdversarialSlowCandidate(t *testing.T, expireRecovery bool) {
-	t.Helper()
-	s := readBeta3Stock(t)
-	f, window := s.frontier(t)
-	const initial = 11479121
-	if err := f.followPath(context.Background(), s.chain[initial-1], s.fetch); err != nil {
+	stock := readBeta3Stock(t)
+	f, window := stock.frontier(t)
+	const headHeight = 11479116
+	initial, target := stock.chain[headHeight], stock.chain[headHeight+1]
+	if target.ParentHash(common.ZONE_CTX) != initial.Hash() {
+		t.Fatal("fixture target is not the immediate successor")
+	}
+	if order, err := f.order(target); err != nil || order != common.PRIME_CTX {
+		t.Fatalf("fixture needs a Prime witness: order=%d err=%v", order, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := f.followPath(ctx, stock.chain[headHeight-1], stock.fetch); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.selectWindow(window); err != nil {
 		t.Fatal(err)
 	}
-	far := s.chain[initial+41]
-	near := s.objects[2][common.HexToHash("0x627e1c606c675e954c707e3791b6f503716a956ea1b800b7d5851fd2ab82c603")]
+	net, p, ids := beta3MockPeers(t, 1)
+	beta3Connect(t, net, p, ids[0])
+	now := time.Unix(int64(target.Time()), 0)
+	b := &miningBackend{window: window, now: func() time.Time { return now }, timing: &frontierTiming{}}
+	var ordinary, final, checkpoints, step int
+	var remaining time.Duration
+	p.request = func(ctx context.Context, h host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
+		work := recoveryFromContext(ctx)
+		hash, _ := query.(common.Hash)
+		if loc.Context() == common.PRIME_CTX && hash == target.Hash() {
+			if !work.final {
+				ordinary++
+				return nil, nil, errors.New("ordinary witness withheld")
+			}
+			final++
+			deadline, _ := ctx.Deadline()
+			remaining = time.Until(deadline)
+		}
+		return stock.reply(ctx, h, id, loc, query, kind)
+	}
+	err := p.followFrontiers(ctx, f, b, func() error { checkpoints++; return nil }, func() error { return nil },
+		func(context.Context) (*pubsub.Message, error) {
+			step++
+			switch step {
+			case 1:
+				return beta3Announcement(t, initial), nil
+			case 2:
+				return beta3Announcement(t, target), nil
+			case 3:
+				if b.ready || ordinary != 1 {
+					t.Fatalf("before expiry: ready=%t ordinary=%d", b.ready, ordinary)
+				}
+				now = now.Add(recoveryOrdinaryTime)
+				return nil, nil
+			default:
+				cancel()
+				return nil, context.Canceled
+			}
+		})
+	if err != nil || final != 1 || remaining <= 0 || checkpoints != 2 || window.Head().Hash() != target.Hash() || b.ready {
+		t.Fatalf("expiry settlement: final=%d remaining=%s checkpoints=%d installed=%d ready=%t err=%v",
+			final, remaining, checkpoints, window.Head().NumberU64(common.ZONE_CTX), b.ready, err)
+	}
+	t.Logf("ordinary horizon %s elapsed, final Prime dispatched with %s remaining; target checkpointed and stale issuance fenced", recoveryOrdinaryTime, remaining)
+}
+
+func testBeta3AdversarialSlowCandidate(t *testing.T) {
+	t.Helper()
+	s := readBeta3Stock(t)
+	f, window := s.frontier(t)
+	const initial = 11479125
+	near := s.objects[common.ZONE_CTX][common.HexToHash("0x627e1c606c675e954c707e3791b6f503716a956ea1b800b7d5851fd2ab82c603")]
+	far := s.chain[initial+17]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := f.followPath(ctx, s.chain[initial-1], s.fetch); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.selectWindow(window); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Unix(int64(s.chain[initial].Time()), 0)
 	n, p, ids := beta3MockPeers(t, 1)
-	beta3Connect(t, n, p, ids[0])
 	b := &miningBackend{window: window, now: func() time.Time { return now }, timing: &frontierTiming{}}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	var step, stalls int
+	var firstExact common.Hash
 	p.request = func(ctx context.Context, h host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
-		_, ranged := kind.([]*types.WorkObjectBlockView)
-		_, byHeight := query.(*big.Int)
-		if (ranged || byHeight) && step != 3 {
-			return nil, nil, errors.New("scripted optional request unavailable")
+		hash, exact := query.(common.Hash)
+		if _, ranged := kind.([]*types.WorkObjectBlockView); !exact || ranged {
+			return nil, nil, errors.New("fixture uses exact witnesses")
 		}
-		if height, ok := query.(*big.Int); ok && height.Uint64() == near.NumberU64(2) {
-			if expireRecovery {
-				now = now.Add(86 * time.Second)
+		if loc.Context() == common.ZONE_CTX {
+			if firstExact == (common.Hash{}) {
+				firstExact = hash
 			}
-			return near.ConvertToBlockView(), nil, nil
-		}
-		if hash, ok := query.(common.Hash); ok && !ranged && loc.Context() == common.ZONE_CTX && hash == near.ParentHash(2) {
-			stalls++
-			<-ctx.Done()
-			return nil, nil, ctx.Err()
+			if hash == near.ParentHash(common.ZONE_CTX) {
+				stalls++
+				<-ctx.Done()
+				return nil, nil, ctx.Err()
+			}
 		}
 		return s.reply(ctx, h, id, loc, query, kind)
 	}
@@ -67,32 +127,32 @@ func testBeta3AdversarialSlowCandidate(t *testing.T, expireRecovery bool) {
 		switch step {
 		case 1:
 			return beta3Announcement(t, s.chain[initial]), nil
-		case 2:
-			now = time.Unix(int64(far.Time()), 0).Add(-15 * time.Second)
-			return beta3Announcement(t, far), nil
-		case 3:
-			now = now.Add(4 * time.Second)
-			return nil, nil
+		case 2, 3:
+			loc := near
+			if step == 3 {
+				loc = far
+			}
+			now = time.Unix(int64(far.Time()), 0)
+			if !core.PublicMiningHeadFresh(loc, now) {
+				t.Fatal("fixture observations must be fresh together")
+			}
+			return beta3Announcement(t, loc), nil
 		case 4:
-			if f.get(2, s.chain[initial+9].Hash()) == nil || b.ready {
-				t.Fatal("expected an admitted exact bridge with a still-closed fence")
+			if b.ready || f.get(common.ZONE_CTX, near.Hash()) != nil || f.get(common.ZONE_CTX, far.Hash()) != nil {
+				t.Fatal("neither observation should have settled without peers")
 			}
-			if expireRecovery {
-				if f.get(2, far.Hash()) == nil || stalls != 1 {
-					t.Fatalf("fresh final window did not settle the eligible path after ordinary expiry: stalls=%d", stalls)
-				}
-				cancel()
-			}
+			beta3Connect(t, n, p, ids[0])
+			now = now.Add(4 * time.Second)
 			return nil, nil
 		default:
 			cancel()
 			return nil, context.Canceled
 		}
 	})
-	if err != nil || stalls == 0 || f.get(2, far.Hash()) == nil || window.Head().Hash() != far.Hash() ||
-		f.get(2, near.Hash()) != nil || b.ready {
-		t.Fatalf("eligible later candidate starved or unresolved fence failed: step=%d stalls=%d installed=%d ready=%t err=%v",
-			step, stalls, window.Head().NumberU64(2), b.ready, err)
+	if err != nil || firstExact != near.ParentHash(common.ZONE_CTX) || stalls != 1 ||
+		window.Head().Hash() != far.Hash() || f.get(common.ZONE_CTX, near.Hash()) != nil || b.ready {
+		t.Fatalf("slow candidate starved the other path or lost the fence: step=%d first=%s stalls=%d height=%d ready=%t err=%v",
+			step, firstExact, stalls, window.Head().NumberU64(2), b.ready, err)
 	}
 }
 

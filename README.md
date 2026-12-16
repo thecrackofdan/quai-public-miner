@@ -1,10 +1,10 @@
 # Quai Public Miner
 
-**v0.1.0-beta.3 prerelease** — controlled native startup, three-lane job
-notifications, bounded recovery, and state-ownership checks passed on Linux
-amd64. Hardware-backed beta.3 mining and endurance remain open.
-See [release qualification](RELEASE-NOTES.md) and the
-[separate-state laptop runbook](docs/LAPTOP-BETA3.md).
+**v0.1.0-beta.4 prerelease** adds bounded peer repair and context-specific
+stock provider discovery. The Linux amd64 candidate passed controlled native
+startup, signed job readiness and client-local interruption recovery. Laptop
+mining, rewards and endurance are the next qualification stage. Start with the
+[laptop deployment procedure](docs/LAPTOP-BETA4.md).
 
 A standalone ordinary-workshare miner for Colosseum Zone 0,0. Embedded Stratum
 serves SHA-BCH, Scrypt and KawPoW workers. The client connects to native stock

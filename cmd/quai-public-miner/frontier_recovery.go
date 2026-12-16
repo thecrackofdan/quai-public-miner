@@ -45,6 +45,7 @@ type frontierRecovery struct {
 	resumeAt                                                                     common.Hash
 	candidates                                                                   map[common.Hash]*recoveryCandidate
 	replaceTip                                                                   func(*types.WorkObject) (int, error)
+	peerRepair                                                                   recoveryPeerRepair
 }
 
 type recoveryCandidate struct {
@@ -217,6 +218,7 @@ func (w recoveryWork) beforeDispatch() error {
 
 func (r *frontierRecovery) report(now time.Time, reason string, head *types.WorkObject, pending int) {
 	r.reported = true
+	r.peerRepair.report()
 	elapsed := func(at time.Time) string {
 		if at.IsZero() {
 			return "unreached"

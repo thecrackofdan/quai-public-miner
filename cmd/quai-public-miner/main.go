@@ -38,7 +38,7 @@ var (
 	addressText = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 )
 
-const version = "v0.1.0-beta.3"
+const version = "v0.1.0-beta.4"
 
 type miningBackend struct {
 	dashboard     *atomic.Pointer[liveFrontier]

@@ -1,6 +1,6 @@
 # Managed Linux operation
 
-The beta.3 candidate passed managed background startup, telemetry readiness and
+The beta.4 candidate passed managed background startup, telemetry readiness and
 graceful shutdown on the development host. Controlled laptop deployment and
 hardware-backed qualification are separate. Follow the [laptop runbook](LAPTOP-BETA3.md)
 to use a separate executable, configuration and state.

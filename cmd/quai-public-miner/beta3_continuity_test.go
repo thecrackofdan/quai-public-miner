@@ -92,15 +92,19 @@ func TestBeta3FinalContinuityPacedCompetitors(t *testing.T) {
 			}
 			states[candidate.Hash()] = &recoveryCandidate{depth: depth, last: depth}
 		}
-		if err := f.followPath(ctx, s.chain[beta3Knot+11], s.fetch); err != nil {
+		// Keep an authenticated bridge and a substantial remaining suffix,
+		// without making this real-wall-clock fairness assertion depend on
+		// a maximal-depth verification finishing under race instrumentation.
+		if err := f.followPath(ctx, s.chain[beta3Knot+23], s.fetch); err != nil {
 			t.Fatal(err)
 		}
 		r := newFrontierRecovery(time.Now(), window.Head())
 		r.candidates = states
 		slow := states[earlier.Hash()]
-		laterReads := 0
+		laterReads, earlierReads := 0, 0
 		p.request = func(ctx context.Context, h host.Host, id peer.ID, loc common.Location, ask, kind any) (any, []byte, error) {
 			if withEarlier && recoveryFromContext(ctx).candidate == slow {
+				earlierReads++
 				timer := time.NewTimer(4 * time.Second)
 				defer timer.Stop()
 				select {
@@ -118,7 +122,7 @@ func TestBeta3FinalContinuityPacedCompetitors(t *testing.T) {
 		err := p.finalRecovery(ctx, f, b, r, ordered, func(hash common.Hash) { delete(states, hash) }, "review probe")
 		admitted := f.get(common.ZONE_CTX, later.Hash()) != nil
 		t.Logf("with_earlier=%t elapsed=%s later_reads=%d attempts=%d later_fully_verified=%t err=%v", withEarlier, time.Since(start), laterReads, r.attempts, admitted, err)
-		if withEarlier && (err != nil || !admitted || len(states) != 0) {
+		if withEarlier && (err != nil || !admitted || len(states) != 0 || earlierReads == 0) {
 			t.Fatal("expected later path to finish and legitimately resolve its verified ancestor")
 		}
 		if !withEarlier && (err != nil || !admitted) {

@@ -9,7 +9,7 @@
 
 ## Run against the published beta.2 control
 
-Run from the isolated beta.3 checkout. The control is exported into a new temporary directory and receives only the tests and pinned fixture. It uses the local Go module cache. The exact run below selects all cases in the table. To run a single case, replace `^TestBeta3` with the test name anchored with `^` and `$`. For subtests use Go's slash-separated selector, for example `^TestBeta3ExactDepthAndBridge$/^33$`.
+Run from the isolated beta.3 checkout. The control is exported into a new temporary directory and receives only the tests and pinned fixture. It uses the local Go module cache. The exact run below selects the cases in the table. Current source names the two published-beta.2-only controls `TestPublishedBeta2DepthBeforeNextPoll` and `TestPublishedBeta2PendingLimitAndRestartRefusal`. They require the explicit environment opt-in and the pinned beta.2 checkout. To run a single case, anchor its test name with `^` and `$`. For subtests use Go's slash-separated selector, for example `^TestBeta3ExactDepthAndBridge$/^33$`.
 
 ```bash
 repo=/home/dan/projects/quai-public-miner-beta3
@@ -20,7 +20,7 @@ mkdir -p "$control/$miner/testdata"
 cp "$repo/$miner/beta3_recovery_test.go" "$control/$miner/"
 cp "$repo/$miner/testdata/beta3-stock-checkpoint.json.gz" "$control/$miner/testdata/"
 cd "$control"
-GOMAXPROCS=2 GOPROXY=off go test -p 1 ./cmd/quai-public-miner -run '^TestBeta3' -count=1 -timeout=3m -v
+QUAI_PUBLISHED_BETA2_CONTROLS=1 GOMAXPROCS=2 GOPROXY=off go test -p 1 ./cmd/quai-public-miner -run '^Test(Beta3|PublishedBeta2)' -count=1 -timeout=3m -v
 ```
 
 The tests characterize beta.2. A passing characterization can mean that it reproduced a defect. Change those assertions to enforce corrected behavior when the corresponding production fix is approved.

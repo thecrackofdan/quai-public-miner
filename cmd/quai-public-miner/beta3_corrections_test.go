@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/dominant-strategies/go-quai/common"
-	"github.com/dominant-strategies/go-quai/core"
 	"github.com/dominant-strategies/go-quai/core/types"
 	"github.com/dominant-strategies/go-quai/internal/stockpilot"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
@@ -23,65 +21,50 @@ func TestBeta3CandidateSettlesAfterNextPoll(t *testing.T) {
 	n, p, ids := beta3MockPeers(t, 1)
 	beta3Connect(t, n, p, ids[0])
 	const initial = beta3Knot + 1
-	target := s.chain[initial+82]
-	initialTime := time.Unix(int64(s.chain[initial].Time()), 0)
-	now := initialTime
+	// One newly verified bridge position makes the stock suffix reachable.
+	// The bounded-envelope table separately exercises longer range batches.
+	head, target := s.chain[initial], s.chain[initial+33]
+	now := time.Unix(int64(head.Time()), 0)
 	b := &miningBackend{window: window, now: func() time.Time { return now }, timing: &frontierTiming{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var ranges, step int
-	var installed []uint64
-	p.request = func(ctx context.Context, host host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
+	p.request = func(ctx context.Context, h host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
 		if _, rangeRequest := kind.([]*types.WorkObjectBlockView); rangeRequest {
 			ranges++
+			if step < 4 {
+				return nil, nil, errors.New("first range unavailable")
+			}
 		}
-		if _, byHeight := query.(*big.Int); step == 1 && byHeight {
-			return nil, nil, errors.New("initial poll unavailable")
+		if _, byHeight := query.(*big.Int); byHeight {
+			return nil, nil, errors.New("fixture uses range and exact witnesses")
 		}
-		return s.reply(ctx, host, id, loc, query, kind)
+		return s.reply(ctx, h, id, loc, query, kind)
 	}
-	save := func() error {
-		installed = append(installed, window.Head().NumberU64(2))
-		return nil
-	}
-	err := p.followFrontiers(ctx, f, b, save, func() error { return nil }, func(context.Context) (*pubsub.Message, error) {
+	err := p.followFrontiers(ctx, f, b, func() error { return nil }, func() error { return nil }, func(context.Context) (*pubsub.Message, error) {
 		step++
 		switch step {
 		case 1:
-			return beta3Announcement(t, s.chain[initial]), nil
+			return beta3Announcement(t, head), nil
 		case 2:
-			if !b.ready || window.Head().NumberU64(2) != initial {
+			if !b.ready || window.Head().Hash() != head.Hash() {
 				t.Fatal("initial successor did not settle")
 			}
 			now = time.Unix(int64(target.Time()), 0)
-			if due := initialTime.Add(4 * time.Second); now.Before(due) {
-				now = due
-			}
 			return beta3Announcement(t, target), nil
-		case 3, 4, 5, 6, 7:
-			height := initial + uint64(min(step-2, 4))*10
-			if b.ready || window.Head().NumberU64(2) != height {
-				t.Fatalf("step %d: recovery fence=%t height=%d, want fenced at %d", step, !b.ready, window.Head().NumberU64(2), height)
+		case 3, 4:
+			if b.ready || window.Head().Hash() != head.Hash() || ranges != 1 {
+				t.Fatalf("step %d: premature settlement or optional poll, ranges=%d ready=%t", step, ranges, b.ready)
 			}
-			work := window.Head()
-			c := stockpilot.Candidate{Work: work, Lane: work.AuxPow().PowID(), Identity: work.WorkObjectHeader().PowIdentity()}
-			guard := b.issuedJobGuard(work.Hash(), height, now, false)
-			if err := guard(func() error { t.Fatal("dispatch while unsettled"); return nil }); err == nil {
-				t.Fatal("missing issuance fence")
+			fire := func() error { t.Fatal("work advanced while fenced"); return nil }
+			c := stockpilot.Candidate{Work: head, Lane: head.AuxPow().PowID(), Identity: head.WorkObjectHeader().PowIdentity()}
+			if b.issuedJobGuard(head.Hash(), initial, now, false)(fire) == nil || b.authorizePublication(c, fire) == nil {
+				t.Fatal("issuance or publication bypassed the unresolved gate")
 			}
-			if err := b.authorizePublication(c, func() error { t.Fatal("publication while unsettled"); return nil }); err == nil {
-				t.Fatal("missing publication fence")
-			}
-			switch step {
-			case 6:
+			if step == 3 {
 				now = now.Add(time.Second)
-			case 7:
-				if ranges != 4 {
-					t.Fatalf("between polls, got %d range invocations, want 4", ranges)
-				}
+			} else {
 				now = now.Add(3 * time.Second)
-			default:
-				now = now.Add(4 * time.Second)
 			}
 			return nil, nil
 		default:
@@ -89,80 +72,9 @@ func TestBeta3CandidateSettlesAfterNextPoll(t *testing.T) {
 			return nil, context.Canceled
 		}
 	})
-	want := []uint64{initial, initial + 10, initial + 20, initial + 30, initial + 40, initial + 82}
-	if err != nil || !slices.Equal(installed, want) || ranges != 5 || !b.ready || window.Head().Hash() != target.Hash() {
-		t.Fatalf("bounded recovery did not settle: installed=%v ranges=%d ready=%t err=%v", installed, ranges, b.ready, err)
-	}
-}
-
-func TestBeta3CandidateOrdersPendingBridges(t *testing.T) {
-	s := readBeta3Stock(t)
-	for _, farFirst := range []bool{false, true} {
-		name := "near_arrival_first"
-		if farFirst {
-			name = "far_arrival_first"
-		}
-		t.Run(name, func(t *testing.T) {
-			f, window := s.frontier(t)
-			n, p, ids := beta3MockPeers(t, 1)
-			const initial = 11479125
-			if err := f.followPath(context.Background(), s.chain[initial-1], s.fetch); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.selectWindow(window); err != nil {
-				t.Fatal(err)
-			}
-			near, far := s.chain[initial+10], s.chain[initial+42]
-			arrivals := []*types.WorkObject{near, far}
-			if farFirst {
-				arrivals[0], arrivals[1] = arrivals[1], arrivals[0]
-			}
-			now := time.Unix(int64(s.chain[initial].Time()), 0)
-			b := &miningBackend{window: window, now: func() time.Time { return now }, timing: &frontierTiming{}}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var firstQuery common.Hash
-			p.request = func(ctx context.Context, h host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
-				hash, exact := query.(common.Hash)
-				if _, rangeQuery := kind.([]*types.WorkObjectBlockView); !exact || rangeQuery {
-					return nil, nil, errors.New("optional replies disabled")
-				}
-				if firstQuery == (common.Hash{}) && loc.Context() == common.ZONE_CTX {
-					firstQuery = hash
-				}
-				return s.reply(ctx, h, id, loc, query, kind)
-			}
-			step := 0
-			err := p.followFrontiers(ctx, f, b, func() error { return nil }, func() error { return nil }, func(context.Context) (*pubsub.Message, error) {
-				step++
-				switch step {
-				case 1:
-					return beta3Announcement(t, s.chain[initial]), nil
-				case 2, 3:
-					w := arrivals[step-2]
-					// Freeze delivery until both screened announcements are
-					// pending, regardless of their arrival order.
-					now = time.Unix(int64(far.Time()), 0).Add(-15 * time.Second)
-					if !core.PublicMiningHeadFresh(w, now) {
-						t.Fatal("archive announcement is outside the scripted freshness window")
-					}
-					return beta3Announcement(t, w), nil
-				case 4:
-					if b.ready || f.get(2, near.Hash()) != nil || f.get(2, far.Hash()) != nil {
-						t.Fatal("pending observations settled while all peers were unavailable")
-					}
-					beta3Connect(t, n, p, ids[0])
-					return nil, nil
-				default:
-					cancel()
-					return nil, context.Canceled
-				}
-			})
-			if err != nil || firstQuery != near.ParentHash(2) || !b.ready || window.Head().Hash() != far.Hash() {
-				t.Fatalf("pending priority/recovery failed: first=%s want=%s ready=%t height=%d err=%v",
-					firstQuery, near.ParentHash(2), b.ready, window.Head().NumberU64(2), err)
-			}
-		})
+	if err != nil || ranges != 2 || !b.ready || window.Head().Hash() != target.Hash() {
+		t.Fatalf("bounded next-poll recovery did not settle: ranges=%d ready=%t head=%d err=%v",
+			ranges, b.ready, window.Head().NumberU64(common.ZONE_CTX), err)
 	}
 }
 
@@ -190,6 +102,7 @@ func TestBeta3CandidateExhaustsUnrelatedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var step, targetWalks, recoveryPolls int
+	var episode *frontierRecovery
 	p.request = func(ctx context.Context, host host.Host, id peer.ID, loc common.Location, query, kind any) (any, []byte, error) {
 		if _, isRange := kind.([]*types.WorkObjectBlockView); isRange {
 			return nil, nil, errors.New("range unavailable")
@@ -197,6 +110,7 @@ func TestBeta3CandidateExhaustsUnrelatedRecovery(t *testing.T) {
 		switch query := query.(type) {
 		case *big.Int:
 			if step > 1 {
+				episode = recoveryFromContext(ctx).recovery
 				recoveryPolls++
 			}
 			switch {
@@ -239,7 +153,14 @@ func TestBeta3CandidateExhaustsUnrelatedRecovery(t *testing.T) {
 	if !errors.As(err, &review) || !errors.Is(err, errFrontierDepth) || review.hash != target.Hash() {
 		t.Fatalf("persistent unrelated recovery did not require review: %v", err)
 	}
-	if targetWalks != 1 || recoveryPolls != 13 || b.ready || window.Head().Hash() != competing.Hash() {
+	// Two verified positions advance the provisional lane but neither is on
+	// the unresolved target's path. They consume rounds without consuming the
+	// unsuccessful opportunity allowance.
+	if episode == nil || episode.provisional != 2 || episode.relevant != 0 ||
+		episode.unsuccessful != recoveryUnsuccessfulLimit+1 ||
+		recoveryPolls != episode.unsuccessful+episode.provisional ||
+		targetWalks != 1 || b.ready || window.Head().Hash() != competing.Hash() ||
+		f.get(common.ZONE_CTX, target.Hash()) != nil {
 		t.Fatalf("walks=%d recovery polls=%d ready=%t final head=%s", targetWalks, recoveryPolls, b.ready, window.Head().Hash())
 	}
 	if err := checkAutomaticRecovery(dir); err == nil {

@@ -1,29 +1,47 @@
-# Quai Public Miner v0.1.0-beta.3 — prerelease
+# Quai Public Miner v0.1.0-beta.4 — prerelease
 
-A standalone native public P2P ordinary-workshare miner for Colosseum Zone 0,0. Designed for controlled operator deployment and recovery qualification.
+A standalone Colosseum Zone 0,0 native public P2P ordinary-workshare miner for
+controlled laptop mining and endurance qualification.
 
-## Changes
+## Changes since beta.3
 
-- Bound recovery rounds, time, dispatches, pending observations and retained graph state. Continue authenticated exact walks across work slices and give eligible paths a final settlement opportunity.
-- Replace rejected pending bodies under the same authenticated block identity through stock verification. Settle already verified candidates locally when network dispatch allowances close.
-- Preserve verified checkpoint and durable review-required protections across process contention. Guard cache and discovery writers and use a two-way managed startup handshake.
-- Preserve the stock Prime, Region and Zone verification path, mining-history bound, issuance and publication fences, and independent native P2P architecture.
+- Repair a depleted native peer swarm with bounded, paced seed reconnection.
+- Look up stock context providers after exact witness retrieval exhausts a live
+  cohort. Discoveries prioritize candidate sources for verification. An
+  in-flight repair can help the second final pass within the existing deadline.
+- Record repair, provider, connection and source-cohort activity separately
+  from witness dispatch and verified frontier progress.
+- Reconcile recovery regression fixtures with the published policy. Retain
+  stock verification, mining fences, checkpoint ownership and durable restart
+  refusal with the existing recovery allowances.
 
-## Completed qualification
+## Qualification and limits
 
-- On quainode, startup with fresh state and restart from copied settled state both reached native signed template intake, verified frontier advancement and authorized localhost SHA-BCH, Scrypt and KawPoW job notifications. The first notifications were observed at 51.1 and 24.5 elapsed seconds respectively. A managed quainode smoke run reached all-lane readiness after about 40 seconds and stopped cleanly.
-- Controlled native TCP loopback testing recovered from a measured peer disconnect. A 64-height stock by-height-only catch-up installed its target in about **142 elapsed seconds** with **143 dispatches** and kept issuance fenced while the recovered target was stale.
-- Disposable storage tests exercised write and rename failures, injected file and directory sync failures, process death at sync boundaries, last-good checkpoint behavior and automatic restart refusal. These cover userspace behavior and local process failure. Power-loss durability and device-specific error behavior remain unqualified.
-- The reviewed candidate passed 126 focused tests and subtests, 31 targeted race tests and 25 managed contention repetitions. The 128-height stock case remains skipped because the available capture is shorter.
+Real loopback recovery and race tests covered complete and permanent peer loss,
+late Prime providers, deadline and source changes, and final settlement.
+Controlled public-network tests verified native startup and signed jobs on
+SHA-BCH, Scrypt and KawPoW. An interruption confined to the test client took
+its native swarm from 35 peers to zero. The client repaired its connections,
+verified a frontier and resumed signed job notifications on all three lanes.
+A separate live control exercised the production Prime provider lookup. The
+returned provider could not be connected to during that lookup. Ordinary stock
+retrieval and signed job notifications resumed after the local fault cleared.
+These tests used loopback Stratum observers with no submissions.
 
-## Remaining gates
+The cause of the December 16 laptop swarm loss remains unresolved. The stock
+archive covers the tested 64-height catch-up envelope under the documented
+source and freshness conditions. Separate provisional and exact limits can
+still require review, as the 82-height fixture demonstrates. The 128-height
+scenario awaits a longer pinned stock capture. Hardware-backed submission,
+public workshare publication, network inclusion, wallet rewards and long-run
+laptop behavior are the next qualification stage.
 
-Fresh Omarchy laptop deployment, hardware-backed local submission, successful native workshare publication after recovery, network inclusion, independently confirmed QUAI and Qi wallet payments, full-duration recovery saturation, live multi-peer churn and endurance are still qualification work for beta.3. Beta.2 hardware outcomes are historical comparison evidence. The original peer-loss trigger remains unproven. An installed frontier or a job notification does not establish any reward outcome.
+## Run
 
-Automatic startup can remain fenced after installing a fresh range-derived frontier until it receives a new independently verified successor observation. Measure this during startup qualification. Preserve any checkpoint and review marker after a refusal and use explicit reviewed recovery.
-
-## Installation
-
-Use Linux amd64 with GNU libc 2.34 or later. Managed operation requires Linux pidfd support. Verify the binary against the published asset checksum before running it. Keep this release's executable, configuration and state separate from any beta.2 incident environment. Start with loopback listeners and publication disabled. The [laptop deployment runbook](https://github.com/thecrackofdan/quai-public-miner/blob/v0.1.0-beta.3/docs/LAPTOP-BETA3.md) includes installation, monitoring, worker migration and rollback commands.
-
-GPLv3 corresponding source, pinned Go module source and third-party notices accompany the Linux executable. The asset manifest covers the four distributed files. The source archive has a separate full-tree checksum manifest.
+Use Linux amd64 with GNU libc 2.34 or later and Linux pidfd support for managed
+operation. Verify the asset checksums before installing. Start from
+`$HOME/quai-beta4-public-test`, with both previous laptop incident directories
+preserved. The [laptop deployment procedure](https://github.com/thecrackofdan/quai-public-miner/blob/v0.1.0-beta.4/docs/LAPTOP-BETA4.md)
+uses native publication, private LAN mining listeners and loopback-only
+management. Keep the review marker and checkpoint if the miner requires an
+explicit reviewed restart.

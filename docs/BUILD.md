@@ -5,20 +5,20 @@ The corresponding source records checked-out content and origin in
 based on go-quai v0.57.1, commit `6561a9f89a027fb5b76fbe75ecf48ffe93c8370d`.
 The module path, upstream notices and project GPLv3 terms are retained.
 
-The beta.3 executable targets Linux amd64 with Go 1.24.4, GCC, GOAMD64=v1 and
+The beta.4 executable targets Linux amd64 with Go 1.24.4, GCC, GOAMD64=v1 and
 cgo. The executable is dynamically linked and requires GNU libc 2.34 or
 later. Verify the published asset checksum before running the distributed
 binary. Compiler and linker versions may influence executable bytes.
 
-Use the separately verified `quai-public-miner-v0.1.0-beta.3-go-modules.tar.gz`
-for an offline build. It contains the same pinned source archives as beta.2
+Use the separately verified `quai-public-miner-v0.1.0-beta.4-go-modules.tar.gz`
+for an offline build. It contains the same pinned source archives as beta.3
 because `go.mod` and `go.sum` are unchanged. Verify the source archive's own
 manifest from its extracted root before building.
 
 ```bash
 sha256sum -c SHA256SUMS
 modules=$(mktemp -d)
-tar -xzf /path/to/quai-public-miner-v0.1.0-beta.3-go-modules.tar.gz -C "$modules"
+tar -xzf /path/to/quai-public-miner-v0.1.0-beta.4-go-modules.tar.gz -C "$modules"
 mkdir -p bin
 env GOMODCACHE="$modules/module-cache" GOPROXY="file://$modules/module-proxy" GOSUMDB=off \
   GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1 CC=gcc \
@@ -28,19 +28,22 @@ env GOMODCACHE="$modules/module-cache" GOPROXY="file://$modules/module-proxy" GO
 Offline extraction still checks module content against the committed `go.sum`.
 `third-party-notices/INDEX.tsv` maps linked modules to their notices. Distribute
 the corresponding source, module-source archive, build instructions, license
-and notices with any distributed beta.3 executable.
+and notices with any distributed beta.4 executable.
 
 ## Candidate test selection
 
-The historical characterization controls retain assertions for earlier
-implementations and intentionally have different expectations from the
-corrected candidate. For the current focused recovery and lifecycle suite:
+The current checkout includes recovery, launcher, ownership and stock fixture
+tests. Use a longer timeout for broad race builds, which generate stock
+verification caches under the race detector.
 
 ```bash
-QUAI_BETA3_LOOPBACK_NOTIFY=1 go test -p 1 ./cmd/quai-public-miner -count=1 \
-  -run '^Test(Beta3|FrontierRepresentationRequiresReview|CheckpointOwnership|Launcher|PeerConfig|PeerCache|Identity|Checkpoint|ReviewRequired|Automatic)' \
-  -skip '^TestBeta3(DepthBeforeNextPoll|AdversarialCatchupEnvelope|AdversarialSlowExactCandidate|AdversarialFinalWindowAfterOrdinaryExpiry|AdversarialFinalSettlement|CandidateSettlesAfterNextPoll|CandidateOrdersPendingBridges|CandidateExhaustsUnrelatedRecovery|PendingLimitAndRestartRefusal)$'
+QUAI_BETA3_LOOPBACK_NOTIFY=1 go test -p 1 -timeout=20m ./cmd/quai-public-miner ./stratum -count=1
+go test -p 1 -race -timeout=30m ./cmd/quai-public-miner ./stratum -count=1
 ```
+
+The two opt-in `TestPublishedBeta2...` oracles are historical. Run them only
+against the published beta.2 checkout with the matching characterization
+fixture. Current recovery coverage does not depend on those oracles.
 
 The 128-height stock test is explicitly skipped while a complete pinned
 capture is unavailable. For a local dashboard listener and shutdown check:

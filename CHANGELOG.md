@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-beta.4 — prerelease
+
+- Reconnect bounded seed cohorts during native recovery and discover stock
+  witness providers for the required context.
+- Preserve verified frontier selection, recovery budgets and durable refusal.
+- Reconcile inherited fixtures against the current recovery policy and qualify
+  isolated public-peer loss and signed-job recovery.
+
 ## v0.1.0-beta.3 — prerelease
 
 - Bounded frontier recovery accounting and authenticated exact-walk continuity.

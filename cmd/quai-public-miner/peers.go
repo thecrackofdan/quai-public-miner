@@ -24,7 +24,6 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
-	manet "github.com/multiformats/go-multiaddr/net"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -84,6 +83,7 @@ func stockRead(ctx context.Context, h host.Host, id peer.ID, loc common.Location
 type publicPeers struct {
 	cacheStop context.CancelFunc
 	cacheDone chan struct{}
+	repair    *peerRepair
 	// The bootstrap and frontier follower own requests serially. Template
 	// subscriptions do not use this request path.
 	lastRequestStart        time.Time
@@ -125,7 +125,8 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 		return nil, err
 	}
 	log.Printf("public discovery sources: released=%d configured=%d retained=%d candidates=%d", len(common.BootstrapPeers[params.ColosseumName]), len(cfg.bootstrap), len(cfg.retained), len(seeds))
-	table, err := dht.New(ctx, h, dht.Mode(dht.ModeClient), dht.ProtocolPrefix("/quai"), dht.BootstrapPeers(seeds...))
+	table, err := dht.New(ctx, h, dht.Mode(dht.ModeClient), dht.ProtocolPrefix("/quai"), dht.BootstrapPeers(seeds...),
+		dht.AddressFilter(func(addrs []ma.Multiaddr) []ma.Multiaddr { return publicPeerAddresses(addrs, len(addrs)) }))
 	if err != nil {
 		h.Close()
 		return nil, err
@@ -183,15 +184,7 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 			topic, _ := pubsubManager.NewTopic(genesis, loc, data)
 			find, cancel := context.WithTimeout(ctx, 5*time.Second)
 			for pi := range table.FindProvidersAsync(find, pubsubManager.TopicToCid(topic), 4) {
-				var direct []ma.Multiaddr
-				for _, addr := range pi.Addrs {
-					if _, err := addr.ValueForProtocol(ma.P_CIRCUIT); err == nil {
-						continue
-					}
-					if _, err := manet.ToIP(addr); err == nil && manet.IsPublicAddr(addr) {
-						direct = append(direct, addr)
-					}
-				}
+				direct := publicPeerAddresses(pi.Addrs, len(pi.Addrs))
 				if len(direct) > 0 && len(attempted) < dialLimit {
 					connect(peer.AddrInfo{ID: pi.ID, Addrs: direct})
 				}
@@ -215,6 +208,7 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 	discover(common.Location{}, len(attempted)+2)
 	discover(common.Location{0}, len(attempted)+1)
 	discover(zone, 8)
+	p.repair = &peerRepair{seeds: seeds}
 	if err := ctx.Err(); err != nil {
 		p.close()
 		return nil, err

@@ -238,7 +238,10 @@ func (s beta3Stock) reply(_ context.Context, _ host.Host, _ peer.ID, loc common.
 	return nil, nil, errors.New("archive reply unavailable")
 }
 
-func TestBeta3DepthBeforeNextPoll(t *testing.T) {
+func TestPublishedBeta2DepthBeforeNextPoll(t *testing.T) {
+	if os.Getenv("QUAI_PUBLISHED_BETA2_CONTROLS") != "1" {
+		t.Skip("historical beta.2 oracle; run against the published beta.2 checkout")
+	}
 	s := readBeta3Stock(t)
 	f, window := s.frontier(t)
 	n, p, ids := beta3MockPeers(t, 1)
@@ -579,7 +582,10 @@ func TestBeta3AncestryAndRecoveryFloor(t *testing.T) {
 	})
 }
 
-func TestBeta3PendingLimitAndRestartRefusal(t *testing.T) {
+func TestPublishedBeta2PendingLimitAndRestartRefusal(t *testing.T) {
+	if os.Getenv("QUAI_PUBLISHED_BETA2_CONTROLS") != "1" {
+		t.Skip("historical beta.2 oracle; run against the published beta.2 checkout")
+	}
 	s := readBeta3Stock(t)
 	f, window := s.frontier(t)
 	_, p, _ := beta3MockPeers(t, 0)

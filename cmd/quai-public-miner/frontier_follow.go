@@ -37,6 +37,11 @@ func (p *publicPeers) frontierFetch(ctx context.Context, axis int, hash common.H
 	var last error
 	sources := p.recoverySources(zone[:axis], requestExact)
 	work := recoveryFromContext(ctx)
+	dispatches := 0
+	if r := work.recovery; r != nil && p.repair != nil {
+		sources = p.repairExactSources(r, axis, sources)
+		dispatches = r.ordinaryDispatches + r.finalDispatches
+	}
 	if axis == common.ZONE_CTX && work.candidate != nil && work.candidate.rejectedHash == hash {
 		if i := slices.Index(sources, work.candidate.rejectedSource); i >= 0 {
 			rejected := sources[i]
@@ -47,6 +52,7 @@ func (p *publicPeers) frontierFetch(ctx context.Context, axis int, hash common.H
 	if len(sources) == 0 {
 		recoveryFromContext(ctx).noSource()
 		p.timing.countRequest(requestExact, axis, requestNoSources)
+		p.requestPeerRepair(ctx, axis, true)
 	}
 	for i, id := range sources {
 		if err := ctx.Err(); err != nil {
@@ -73,6 +79,9 @@ func (p *publicPeers) frontierFetch(ctx context.Context, axis int, hash common.H
 			p.timing.countRequest(requestExact, axis, requestRejectedView)
 		}
 		last = err
+	}
+	if r := work.recovery; r != nil && r.ordinaryDispatches+r.finalDispatches > dispatches {
+		p.requestPeerRepair(ctx, axis, false)
 	}
 	p.timing.countRequest(requestExact, axis, requestSourcesExhausted)
 	err := fmt.Errorf("%w: context=%d hash=%s height=%d", errFrontierWitnessUnavailable, axis, hash, height)
@@ -142,6 +151,7 @@ func (p *publicPeers) pollFrontier(ctx context.Context, height uint64) (*types.W
 	if len(sources) == 0 {
 		recoveryFromContext(ctx).noSource()
 		p.timing.countRequest(requestByHeight, common.ZONE_CTX, requestNoSources)
+		p.requestPeerRepair(ctx, common.ZONE_CTX, true)
 	}
 	for i, id := range sources {
 		if err := ctx.Err(); err != nil {
@@ -202,6 +212,7 @@ func (p *publicPeers) frontierRange(ctx context.Context, f *publicFrontier, tip 
 	if len(sources) == 0 {
 		recoveryFromContext(ctx).noSource()
 		p.timing.countRequest(requestRange, common.ZONE_CTX, requestNoSources)
+		p.requestPeerRepair(ctx, common.ZONE_CTX, true)
 		return nil, nil
 	}
 	// Keep one dispatched range per poll to leave room for other routes.
@@ -387,6 +398,13 @@ func (p *publicPeers) settleDepth(ctx context.Context, f *publicFrontier, ordere
 				}
 			}
 		}
+		if pass == 0 && recovery != nil && len(settled) < len(ordered) {
+			// Let a repair already in flight supply the second pass. It cannot
+			// extend the shared deadline or spend the finishing half of it.
+			wait, cancel := context.WithDeadline(final, deadline.Add(-frontierFinalRecoveryTime/2))
+			recovery.peerRepair.wait(wait)
+			cancel()
+		}
 	}
 	if recovery != nil {
 		reconcileVerified()
@@ -563,6 +581,7 @@ func (p *publicPeers) followFrontiers(ctx context.Context, f *publicFrontier, ba
 			}
 			if episode == nil {
 				episode = newFrontierRecovery(backend.now(), backend.window.Head())
+				episode.peerRepair.root = ctx
 			}
 			if size-oldSize > frontierBytes-pendingBytes-episode.retrievedBytes {
 				// Announcements take precedence over optional retrieval
