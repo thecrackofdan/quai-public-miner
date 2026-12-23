@@ -38,7 +38,7 @@ var (
 	addressText = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 )
 
-const version = "v0.1.0-beta.4"
+const version = "v0.1.0-beta.5"
 
 type miningBackend struct {
 	dashboard     *atomic.Pointer[liveFrontier]
@@ -287,10 +287,11 @@ const (
 	frontierPersisting
 	frontierStale
 	frontierStartup
+	frontierFreshBootstrap
 )
 
 func (p frontierPhase) String() string {
-	return [...]string{"frontier_inactive", "unresolved_observations", "unresolved_competing_observation", "frontier_verification", "frontier_installation", "checkpoint_persistence", "stale_selected_head", "startup"}[p]
+	return [...]string{"frontier_inactive", "unresolved_observations", "unresolved_competing_observation", "frontier_verification", "frontier_installation", "checkpoint_persistence", "stale_selected_head", "startup", "fresh_bootstrap"}[p]
 }
 
 type miningGuardRefusal struct {
@@ -523,7 +524,6 @@ func run() error {
 	ctx, cancelPublic := context.WithCancel(ctx)
 	defer cancelPublic()
 	window := core.NewPublicMiningWindow()
-	defer window.Close()
 	workshares, _ := lru.New[common.Hash, []byte](16)
 	backend := &miningBackend{now: time.Now, window: window, templates: make(map[types.PowID]*types.AuxTemplate), prepared: workshares, pilot: pilot, timing: &frontierTiming{}}
 	var options []libp2p.Option
@@ -542,7 +542,9 @@ func run() error {
 	go public.readTemplates(ctx, backend)
 	anchor := common.HexToHash(*hash)
 	frontier := newPublicFrontier(window)
-	defer frontier.verify.Close()
+	runtime := &frontierRuntime{public: public, backend: backend, window: window, frontier: frontier,
+		anchor: anchor, height: *height, floor: floor, checkpointDir: checkpointState}
+	defer runtime.close()
 	bootstrap, stopBootstrap := context.WithTimeout(ctx, 75*time.Second)
 	var knot *types.WorkObject
 	if *autoAnchor {
@@ -567,8 +569,9 @@ func run() error {
 	if err := frontier.selectWindow(window); err != nil {
 		return err
 	}
+	runtime.anchor, runtime.height = anchor, *height
 	if *autoAnchor {
-		if err := saveFrontierCheckpoint(checkpointState, anchor, *height, window.Headers(), frontier); err != nil {
+		if err := runtime.checkpoint(); err != nil {
 			return fmt.Errorf("persist automatic verified startup checkpoint: %w", err)
 		}
 	}
@@ -630,17 +633,21 @@ func run() error {
 		stopPilot()
 		logPilotAccounting(server, pilot, started, backend.timing)
 	}()
-	checkpointVerified := func() error {
-		if checkpointState == "" {
-			return nil
-		}
-		return saveFrontierCheckpoint(checkpointState, anchor, *height, window.Headers(), frontier)
-	}
 	if err := recordReviewRequired(checkpointState); err != nil {
 		return fmt.Errorf("record recovery boundary: %w", err)
 	}
-	err = public.followFrontiers(ctx, frontier, backend, checkpointVerified, server.Start, public.blocks.Next)
-	if err != nil {
+	stratumStarted := false
+	startStratum := func() error {
+		if stratumStarted {
+			return nil
+		}
+		if err := server.Start(); err != nil {
+			return err
+		}
+		stratumStarted = true
+		return nil
+	}
+	if err = runtime.follow(ctx, *autoAnchor, startStratum, public.blocks.Next); err != nil {
 		return err
 	}
 	phase := frontierPhase(backend.frontierPhase.Load())

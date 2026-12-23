@@ -131,7 +131,7 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 		h.Close()
 		return nil, err
 	}
-	p := &publicPeers{host: h, dht: table, request: stockRead}
+	p := &publicPeers{host: h, dht: table, request: stockRead, repair: &peerRepair{seeds: seeds}}
 	bootstrapCtx, stopBootstrap := context.WithTimeout(ctx, 75*time.Second)
 	attempted, err := connectBootstrap(bootstrapCtx, seeds, h.ID(), h.Connect, func() int { return len(h.Network().Peers()) }, bootstrapWait)
 	stopBootstrap()
@@ -140,21 +140,9 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 		return nil, discoveryError(err)
 	}
 	p.startPeerCache(ctx, cfg)
-	connect := func(pi peer.AddrInfo) {
-		if attempted[pi.ID] || pi.ID == h.ID() || len(attempted) >= bootstrapDialLimit || ctx.Err() != nil {
-			return
-		}
-		attempted[pi.ID] = true
-		dial, cancel := context.WithTimeout(ctx, bootstrapDialTimeout)
-		defer cancel()
-		if err := h.Connect(dial, pi); err != nil {
-			log.Printf("public dial %s: %v", pi.ID, err)
-		}
-	}
 	if err := table.Bootstrap(ctx); err != nil {
 		log.Printf("public DHT bootstrap: %v", err)
 	}
-
 	ps, err := pubsub.NewGossipSub(ctx, h, pubsub.WithMaxMessageSize(params.MaxGossipsubPacketSize))
 	if err != nil {
 		p.close()
@@ -179,14 +167,40 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 		p.close()
 		return nil, err
 	}
+	p.discoverPeers(ctx, attempted)
+	if err := ctx.Err(); err != nil {
+		p.close()
+		return nil, err
+	}
+	log.Printf("stock public peers connected=%d Prime topic peers=%d", len(h.Network().Peers()), len(p.primePeers))
+	return p, nil
+}
+
+// discoverPeers refreshes hierarchical source hints from authenticated live
+// connections. DHT advertisements supply dial hints only; they never authorize
+// a frontier, template, workshare, or mining job.
+func (p *publicPeers) discoverPeers(ctx context.Context, attempted map[peer.ID]bool) {
+	h := p.host
+	connect := func(pi peer.AddrInfo, dialLimit int) {
+		if attempted[pi.ID] || pi.ID == h.ID() || len(attempted) >= bootstrapDialLimit || len(attempted) >= dialLimit || ctx.Err() != nil {
+			return
+		}
+		attempted[pi.ID] = true
+		dial, cancel := context.WithTimeout(ctx, bootstrapDialTimeout)
+		defer cancel()
+		if err := h.Connect(dial, pi); err != nil {
+			log.Printf("public dial %s: %v", pi.ID, err)
+		}
+	}
+	p.primePeers, p.regionPeers = nil, nil
 	discover := func(loc common.Location, dialLimit int) {
 		for _, data := range []any{&types.WorkObjectHeaderView{}, &types.WorkObjectBlockView{}} {
 			topic, _ := pubsubManager.NewTopic(genesis, loc, data)
 			find, cancel := context.WithTimeout(ctx, 5*time.Second)
-			for pi := range table.FindProvidersAsync(find, pubsubManager.TopicToCid(topic), 4) {
+			for pi := range p.dht.FindProvidersAsync(find, pubsubManager.TopicToCid(topic), 4) {
 				direct := publicPeerAddresses(pi.Addrs, len(pi.Addrs))
-				if len(direct) > 0 && len(attempted) < dialLimit {
-					connect(peer.AddrInfo{ID: pi.ID, Addrs: direct})
+				if len(direct) > 0 {
+					connect(peer.AddrInfo{ID: pi.ID, Addrs: direct}, dialLimit)
 				}
 				if !slices.Contains(h.Network().Peers(), pi.ID) {
 					continue
@@ -208,13 +222,6 @@ func openPublicPeers(ctx context.Context, cfg peerStartupConfig, options ...libp
 	discover(common.Location{}, len(attempted)+2)
 	discover(common.Location{0}, len(attempted)+1)
 	discover(zone, 8)
-	p.repair = &peerRepair{seeds: seeds}
-	if err := ctx.Err(); err != nil {
-		p.close()
-		return nil, err
-	}
-	log.Printf("stock public peers connected=%d Prime topic peers=%d", len(h.Network().Peers()), len(p.primePeers))
-	return p, nil
 }
 
 func (p *publicPeers) sources(loc common.Location) []peer.ID {
