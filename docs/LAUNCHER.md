@@ -1,9 +1,10 @@
 # Managed Linux operation
 
-The beta.4 candidate passed managed background startup, telemetry readiness and
-graceful shutdown on the development host. Controlled laptop deployment and
-hardware-backed qualification are separate. Follow the [laptop runbook](LAPTOP-BETA3.md)
-to use a separate executable, configuration and state.
+Beta.5 retains the managed background startup, telemetry readiness and graceful
+shutdown behavior exercised on the development host. Controlled laptop deployment
+and hardware-backed qualification are separate. Follow the [beta.5 laptop runbook](LAPTOP-BETA5.md)
+to use a separate executable, configuration and state. Fresh bootstrap recovery
+does not restart the managed process or alter its supervision policy.
 
 The normal public command is:
 

@@ -174,7 +174,7 @@ func collectStartHints(ctx context.Context, p *publicPeers, w *core.PublicMining
 		}
 		if i, ok := seen[hint.hash]; ok {
 			if !shortReview && (hints[i].primeHeight != hint.primeHeight || hints[i].zoneHeight != 0 && hint.zoneHeight != 0 && hints[i].zoneHeight != hint.zoneHeight) {
-				return nil, nil, errors.New("automatic anchor: inconsistent identity hints for exact Prime hash")
+				return nil, nil, fmt.Errorf("%w: automatic anchor has inconsistent identity hints for exact Prime hash", errFrontierEvidenceConflict)
 			}
 			if hint.zoneHeight != 0 {
 				hints[i] = hint

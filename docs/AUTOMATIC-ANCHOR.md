@@ -60,6 +60,23 @@ the frontier from exact network evidence. This is a fresh bounded
 bootstrap, not a proof of historical continuity across an arbitrary
 offline gap.
 
+Beta.5 can repeat that fresh bounded bootstrap in-process after a running
+reviewed-frontier recovery terminates specifically for unavailable stock
+witnesses, excessive exact recovery depth, or an exhausted recovery dispatch
+allowance. The follower remains fenced while seed reconnection and hierarchical
+DHT provider discovery refresh the live peer cohort. A fresh episode has three
+75-second attempts with 5- and 15-second retry backoff. It reuses the existing
+host and subscriptions, but constructs a new mining window and frontier verifier;
+the old templates and selected window never authorize fresh work.
+
+A fresh candidate must satisfy the same two-peer origin, hierarchical,
+freshness, entropy and recovery-floor checks as automatic startup. Its checkpoint
+is persisted atomically before the new window is installed. Checkpoint failure
+leaves the previous active window in place. Conflicting origin evidence,
+recovery-floor violations, capacity/representation failures, and unclassified
+reviewed-frontier errors do not trigger fresh bootstrap and are not retried until
+accepted. Manual review remains necessary for those conditions.
+
 Before entering the follower, the client durably records a review-required
 marker in the checkpoint directory. A crash, terminal recovery error or
 unresolved shutdown leaves that marker. A settled graceful stop removes

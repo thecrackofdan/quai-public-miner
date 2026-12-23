@@ -1,10 +1,13 @@
 # Quai Public Miner
 
-**v0.1.0-beta.4 prerelease** adds bounded peer repair and context-specific
-stock provider discovery. The Linux amd64 candidate passed controlled native
-startup, signed job readiness and client-local interruption recovery. Laptop
-mining, rewards and endurance are the next qualification stage. Start with the
-[laptop deployment procedure](docs/LAPTOP-BETA4.md).
+**v0.1.0-beta.5 prerelease** adds bounded fresh public bootstrap after
+unrecoverable peer/witness exhaustion. It rediscovers public peers, independently
+verifies a new anchor and frontier, persists the checkpoint before installation,
+and resumes mining only after a verified successor and fresh templates. The
+one-second bounded share-settlement experiment and its final authorization
+recheck are included. Focused recovery and race tests pass; laptop mining,
+long-outage recovery, rewards and endurance remain hardware qualification
+gates. Start with the [beta.5 laptop source procedure](docs/LAPTOP-BETA5.md).
 
 A standalone ordinary-workshare miner for Colosseum Zone 0,0. Embedded Stratum
 serves SHA-BCH, Scrypt and KawPoW workers. The client connects to native stock
@@ -20,10 +23,11 @@ are not chain inclusion or wallet payment.
 ## Install
 
 Supported platform: Linux amd64, GNU libc 2.34 or later and Linux pidfd
-support for managed operation. Use the [laptop runbook](docs/LAPTOP-BETA3.md)
-to verify the executable and install without overwriting an earlier miner or
-sharing its runtime directory. The release asset and corresponding-source
-archives each have their own checksum manifest.
+support for managed operation. Use the [beta.5 laptop runbook](docs/LAPTOP-BETA5.md)
+to verify the source and install without overwriting an earlier miner or
+sharing its runtime directory. Release assets and corresponding-source archives
+each have their own checksum manifest when published; this branch is a source
+prerelease, not a binary release.
 
 To build on Linux amd64 from the matching verified source with Go 1.24.4 and GCC:
 
@@ -58,6 +62,15 @@ Automatic startup intentionally refuses ambiguous or insufficient evidence.
 It does not claim full-chain validation or externally authenticated checkpoint
 trust. See [automatic anchor policy](docs/AUTOMATIC-ANCHOR.md), including
 manual-anchor recovery and the persistent review-required marker.
+
+During automatic operation, a reviewed-frontier failure caused by unavailable
+witnesses, excessive recovery depth, or exhausted recovery dispatch can enter
+fresh public bootstrap. Each episode is limited to three 75-second attempts with
+5- and 15-second retry backoff. Conflicting origins, recovery-floor violations,
+representation/capacity failures, and checkpoint errors remain review conditions;
+they are never retried until accepted. Fresh recovery keeps the process, Stratum
+server and GossipSub subscriptions alive, keeps mining fenced, and never deletes
+the review-required marker. A clean settled shutdown still clears it.
 
 For development and troubleshooting:
 ```bash
