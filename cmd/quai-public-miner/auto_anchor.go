@@ -39,7 +39,7 @@ func orderedAutomaticHints(hints []startHint) ([]startHint, error) {
 	slices.SortFunc(ordered, func(a, b startHint) int { return -compareHint(a, b) })
 	for i := 1; i < len(ordered); i++ {
 		if ordered[i-1].primeHeight == ordered[i].primeHeight {
-			return nil, errors.New("automatic anchor: conflicting Prime identities at equal height; manual review required")
+			return nil, fmt.Errorf("%w: automatic anchor has different Prime identities at equal height; manual review required", errFrontierEvidenceConflict)
 		}
 	}
 	return ordered, nil
