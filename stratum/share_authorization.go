@@ -46,8 +46,10 @@ func withMiningAuthorization(guard MiningDispatchFunc, handoff func() error) err
 	return err
 }
 
-// Keep the added wait within the existing 250 ms guarded-write timescale.
-const shareSettlementWait = 250 * time.Millisecond
+// Bound the additional wait for a verifying/installing fence to settle.
+// This is independent of the 250 ms guarded socket-write deadline below.
+// It is a variable so focused tests can use shorter deadlines without sleeping.
+var shareSettlementWait = time.Second
 
 // withShareAuthorization defers guarded difficulty/target writes until after
 // releasing authorization. Notifications take encMu, so writing them inside
@@ -67,28 +69,73 @@ func (s *Server) withShareAuthorization(sess *session, guard MiningDispatchFunc,
 	var pending interface{ MiningShareSettlement() <-chan struct{} }
 	if !entered && errors.As(err, &pending) {
 		if settled := pending.MiningShareSettlement(); settled != nil {
+			started := time.Now()
 			refusal := err
-			deadline := time.Now().Add(shareSettlementWait)
+			deadline := started.Add(shareSettlementWait)
 			timer := time.NewTimer(time.Until(deadline))
 			defer timer.Stop()
-			// Hold no encoder, session, or authorization lock while waiting.
-			// The same final guard still decides under the selected frontier.
-			select {
-			case <-settled:
+			retried, settledObserved, stopped, deadlineExpired := false, false, false, false
+			var waitNS int64
+			retry := func() {
+				retried = true
 				err = withMiningAuthorization(guard, func() error {
 					select {
 					case <-s.stopped:
+						stopped = true
 						return refusal
 					default:
 					}
 					if !time.Now().Before(deadline) {
+						deadlineExpired = true
 						return refusal
 					}
 					return finalize()
 				})
-			case <-s.stopped:
-			case <-timer.C:
 			}
+			// Hold no encoder, session, or authorization lock while waiting.
+			// The same final guard still decides under the selected frontier.
+			select {
+			case <-settled:
+				waitNS = time.Since(started).Nanoseconds()
+				settledObserved = true
+				retry()
+			case <-s.stopped:
+				waitNS = time.Since(started).Nanoseconds()
+				stopped = true
+			case <-timer.C:
+				waitNS = time.Since(started).Nanoseconds()
+				// If settlement and the timer become ready together, prefer a
+				// final guarded retry over randomly discarding the submission.
+				select {
+				case <-settled:
+					settledObserved = true
+					retry()
+				default:
+				}
+			}
+			outcome := "timeout"
+			switch {
+			case stopped:
+				outcome = "stopped"
+			case retried && err == nil:
+				outcome = "recovered"
+			case deadlineExpired:
+				outcome = "timeout"
+			case entered:
+				outcome = "finalized_rejected"
+			case retried:
+				outcome = "guard_refused"
+			}
+			fields := log.Fields{
+				"sid": sess.id, "chain": sess.chain,
+				"worker":  sess.user + "." + sess.workerName,
+				"wait_ns": waitNS,
+				"retried": retried, "settled": settledObserved,
+				"outcome":                  outcome,
+				"original_guard_predicate": miningGuardPredicate(refusal),
+				"final_guard_predicate":    miningGuardPredicate(err),
+			}
+			s.logger.WithFields(fields).Info("mining share settlement completed")
 		}
 	}
 	for _, note := range notifications {
@@ -97,6 +144,14 @@ func (s *Server) withShareAuthorization(sess *session, guard MiningDispatchFunc,
 		}
 	}
 	return err
+}
+
+func miningGuardPredicate(err error) string {
+	var predicate interface{ MiningGuardPredicate() string }
+	if errors.As(err, &predicate) {
+		return predicate.MiningGuardPredicate()
+	}
+	return ""
 }
 
 // acknowledgeShare rechecks authorization at the actual success write, after
