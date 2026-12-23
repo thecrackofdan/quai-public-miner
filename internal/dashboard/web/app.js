@@ -5,13 +5,14 @@ const byID = id => document.getElementById(id);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const difficultyNumber = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 9 });
 const lanes = [
-  { name: 'SHA-BCH', stats: 'sha256', wire: 'SHA_BCH', color: '#a7e4b6' },
-  { name: 'Scrypt', stats: 'scrypt', wire: 'Scrypt', color: '#94c8ed' },
-  { name: 'KawPoW', stats: 'kawpow', wire: 'Kawpow', color: '#f0c183' },
+  { name: 'SHA-BCH', stats: 'sha256', wire: 'SHA_BCH', color: '#00d9a3' },
+  { name: 'Scrypt', stats: 'scrypt', wire: 'Scrypt', color: '#38bdfa' },
+  { name: 'KawPoW', stats: 'kawpow', wire: 'Kawpow', color: '#f2bd4a' },
 ];
 
 function show(id, value) {
-  byID(id).textContent = value;
+  const node = byID(id);
+  if (node.textContent !== String(value)) node.textContent = value;
 }
 
 function element(tag, value, parent) {
@@ -73,16 +74,14 @@ function tableCell(row, label, value) {
   return cell;
 }
 
-function payoutCell(row, record) {
-  const cell = tableCell(row, 'Payout', null);
-  cell.className = 'payout-cell';
-  const group = element('span', null, cell);
+function payoutGroup(parent, record) {
+  const group = element('span', null, parent);
   group.className = 'value-group';
   const ledger = record.payout_ledger === 'Qi' ? 'Qi' : record.payout_ledger === 'QUAI' ? 'QUAI' : 'Unknown';
   const badge = element('span', ledger, group);
   badge.className = 'ledger ' + (ledger === 'QUAI' ? 'quai' : ledger === 'Qi' ? 'qi' : '');
   const address = record.payout_address;
-  if (!isAddress(address)) return;
+  if (!isAddress(address)) return group;
   if (ledger === 'QUAI') {
     explorerLink(group, shortID(address), explorerHome + 'address/' + address).title = address;
   } else {
@@ -90,20 +89,93 @@ function payoutCell(row, record) {
     explorerLink(group, 'Explorer ↗', explorerHome);
   }
   copyControl(group, address, 'payout address');
+  return group;
+}
+
+function payoutCell(row, record) {
+  const cell = tableCell(row, 'Payout', null);
+  cell.className = 'payout-cell';
+  payoutGroup(cell, record);
+}
+
+function workerIdentity(lane, worker, label) {
+  return JSON.stringify([lane.stats, worker.payout_address, label]);
+}
+
+function workerReasons(work) {
+  return Object.entries(work.rejected_by_reason || {}).filter(([, count]) => count > 0);
+}
+
+function mobileDetail(parent, label, value) {
+  const row = element('div', null, parent);
+  row.className = 'mobile-detail';
+  element('span', label, row);
+  if (value !== null) element('span', value, row);
+  return row;
+}
+
+function mobileWorker(parent, lane, worker, label, historical, expanded) {
+  const work = worker.shares;
+  const identity = workerIdentity(lane, worker, label);
+  const details = element('details', null, parent);
+  details.className = 'worker-card';
+  details.dataset.label = 'worker:' + identity;
+  details.open = expanded.has(details.dataset.label);
+  const summary = element('summary', null, details);
+  const head = element('div', null, summary);
+  head.className = 'worker-card-head';
+  element('span', label + (worker.sessions > 1 ? ' (' + worker.sessions + ' sessions)' : ''), head).className = 'worker-card-title';
+  const meta = element('span', null, head);
+  meta.className = 'worker-card-meta';
+  element('span', worker.connection_status, meta).className = 'worker-card-status';
+  element('span', null, meta).className = 'worker-card-action';
+  const vitals = element('div', null, summary);
+  vitals.className = 'worker-card-vitals';
+  const values = [
+    ['Estimated rate', historical ? '—' : rate(worker.estimated_hashes_per_second)],
+    ['Accepted', number.format(work.accepted)],
+    ['Rejected', number.format(work.rejected) + ' · ' + percent(work.rejected, work.submitted)],
+  ];
+  for (const [name, value] of values) {
+    const item = element('div', null, vitals);
+    element('span', name, item).className = 'metric-label';
+    element('strong', value, item);
+  }
+  const body = element('div', null, details);
+  body.className = 'worker-card-body';
+  const payout = mobileDetail(body, 'Payout', null);
+  payout.classList.add('payout-detail');
+  payoutGroup(payout, worker);
+  const mode = worker.mode === 'vardiff' ? 'VarDiff' : worker.mode;
+  mobileDetail(body, 'Difficulty / mode', historical ? '—' : (worker.difficulty ? difficultyNumber.format(worker.difficulty) : '—') + ' · ' + (mode || '—'));
+  mobileDetail(body, 'Submitted', number.format(work.submitted));
+  mobileDetail(body, 'Last accepted', worker.last_accepted ? new Date(worker.last_accepted).toLocaleTimeString() : '—');
+  mobileDetail(body, 'Qualified', number.format(worker.ordinary_qualified || 0));
+  mobileDetail(body, 'Published', number.format(worker.published || 0));
+  const reasons = workerReasons(work);
+  if (reasons.length) {
+    const list = element('div', null, body);
+    list.className = 'mobile-refusals';
+    element('strong', 'Refusal reasons', list);
+    for (const [key, count] of reasons) element('div', key.replaceAll('_', ' ') + ' · ' + number.format(count), list);
+  }
 }
 
 function workerTable(workers, rootID, historical = false) {
   const root = byID(rootID);
   const expanded = new Set(Array.from(root.querySelectorAll('details[open]'), node => node.dataset.label));
   root.replaceChildren();
-  if (!workers.length) element('p', historical ? 'No retained disconnected identities.' : 'No authorized workers connected.', root);
+  if (!workers.length) {
+    const empty = element('p', historical ? 'No retained disconnected identities.' : 'No authorized workers connected.', root);
+    empty.className = 'empty-state';
+  }
   for (const lane of lanes) {
-    const group = workers.filter(w => w.algorithm === lane.stats);
+    const group = workers.filter(worker => worker.algorithm === lane.stats);
     if (!group.length) continue;
     element('h3', lane.name, root);
-    const scroll = element('div', null, root);
-    scroll.className = 'scroll';
-    const table = element('table', null, scroll);
+    const desktop = element('div', null, root);
+    desktop.className = 'scroll worker-desktop';
+    const table = element('table', null, desktop);
     table.className = 'responsive-table worker-table';
     const head = element('tr', null, element('thead', null, table));
     const columns = ['Worker', 'Status', 'Payout', 'Estimated rate', 'Difficulty / mode', 'Submitted', 'Accepted', 'Rejected', 'Last accepted', 'Qualified', 'Published', 'Refusals'];
@@ -113,32 +185,35 @@ function workerTable(workers, rootID, historical = false) {
       if (name === 'Payout') cell.className = 'payout-cell';
     }
     const body = element('tbody', null, table);
-    for (const w of group) {
+    const mobile = element('div', null, root);
+    mobile.className = 'worker-mobile';
+    for (const worker of group) {
       const row = element('tr', null, body);
-      const label = w.name || 'Default worker';
-      const work = w.shares;
-      const mode = w.mode === 'vardiff' ? 'VarDiff' : w.mode;
-      tableCell(row, columns[0], label + (w.sessions > 1 ? ' (' + w.sessions + ' sessions)' : ''));
-      tableCell(row, columns[1], w.connection_status).className = 'status-cell';
-      payoutCell(row, w);
-      const values = [historical ? '—' : rate(w.estimated_hashes_per_second),
-        historical ? '—' : (w.difficulty ? difficultyNumber.format(w.difficulty) : '—') + ' · ' + (mode || '—'),
+      const label = worker.name || 'Default worker';
+      const work = worker.shares;
+      const mode = worker.mode === 'vardiff' ? 'VarDiff' : worker.mode;
+      tableCell(row, columns[0], label + (worker.sessions > 1 ? ' (' + worker.sessions + ' sessions)' : ''));
+      tableCell(row, columns[1], worker.connection_status).className = 'status-cell';
+      payoutCell(row, worker);
+      const values = [historical ? '—' : rate(worker.estimated_hashes_per_second),
+        historical ? '—' : (worker.difficulty ? difficultyNumber.format(worker.difficulty) : '—') + ' · ' + (mode || '—'),
         number.format(work.submitted), number.format(work.accepted),
         number.format(work.rejected) + ' · ' + percent(work.rejected, work.submitted),
-        w.last_accepted ? new Date(w.last_accepted).toLocaleTimeString() : '—',
-        number.format(w.ordinary_qualified || 0), number.format(w.published || 0)];
+        worker.last_accepted ? new Date(worker.last_accepted).toLocaleTimeString() : '—',
+        number.format(worker.ordinary_qualified || 0), number.format(worker.published || 0)];
       values.forEach((value, i) => tableCell(row, columns[i + 3], value));
       const cell = tableCell(row, columns.at(-1), null);
-      const reasons = Object.entries(work.rejected_by_reason || {}).filter(([, count]) => count > 0);
+      const reasons = workerReasons(work);
       if (!reasons.length) cell.textContent = '—';
       else {
         const details = element('details', null, cell);
         details.className = 'details-reasons';
-        details.dataset.label = JSON.stringify([lane.stats, w.payout_address, label]);
+        details.dataset.label = 'reasons:' + workerIdentity(lane, worker, label);
         details.open = expanded.has(details.dataset.label);
         element('summary', 'Reasons', details);
         for (const [key, count] of reasons) element('div', key.replaceAll('_', ' ') + ' · ' + number.format(count), details);
       }
+      mobileWorker(mobile, lane, worker, label, historical, expanded);
     }
   }
 }
@@ -154,9 +229,10 @@ function chart(id, series, units = '', stamps = []) {
   const left = 48, right = width - 5, top = 9, bottom = height - 20;
   if (right <= left || bottom <= top) return;
   const ceiling = Math.max(...series.flatMap(item => item.values), 0.01);
-  context.font = '10px system-ui';
-  context.fillStyle = '#b7bec5';
-  context.strokeStyle = '#3b3d3f';
+  context.font = '10px "Fira Code", monospace';
+  context.fillStyle = '#a8b0ab';
+  context.strokeStyle = '#303431';
+  context.lineWidth = 1;
   context.textAlign = 'right';
   for (const fraction of [0, 0.5, 1]) {
     const y = bottom - (bottom - top) * fraction;
@@ -165,41 +241,52 @@ function chart(id, series, units = '', stamps = []) {
   }
   context.textAlign = 'left';
   if (stamps.length) {
-    const fmt = p => new Date(p * 1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const fmt = point => new Date(point * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     context.fillText(fmt(stamps[0]), left, height - 4);
     context.textAlign = 'right';
     context.fillText(fmt(stamps.at(-1)), right, height - 4);
   }
   for (const item of series) {
     if (item.values.length < 2) continue;
-    context.beginPath(); context.lineWidth = 1.7; context.strokeStyle = item.color;
-    item.values.forEach((v, i) => {
+    context.beginPath(); context.lineWidth = 1.8; context.strokeStyle = item.color;
+    item.values.forEach((value, i) => {
       const x = left + i * (right - left) / (item.values.length - 1);
-      const y = bottom - (bottom - top) * v / ceiling;
+      const y = bottom - (bottom - top) * value / ceiling;
       if (i) context.lineTo(x, y); else context.moveTo(x, y);
     });
     context.stroke();
+    if (series.length === 1) {
+      context.lineTo(right, bottom); context.lineTo(left, bottom); context.closePath();
+      const fill = context.createLinearGradient(0, top, 0, bottom);
+      fill.addColorStop(0, item.color + '24'); fill.addColorStop(1, item.color + '00');
+      context.fillStyle = fill; context.fill();
+    }
   }
 }
 
 function charts(history) {
-  const stamps = history.map(p => p.unix);
-  [['sha-chart',1e12],['scrypt-chart',1e9],['kawpow-chart',1e6]].forEach(([id,scale],i) =>
-    chart(id,[{color:lanes[i].color,values:history.map(p=>p.hashrate[i]/scale)}],'',stamps));
-  const differences = field => history.slice(1).map((p, i) => Math.max(0, p[field] - history[i][field]));
+  const stamps = history.map(point => point.unix);
+  [['sha-chart', 1e12], ['scrypt-chart', 1e9], ['kawpow-chart', 1e6]].forEach(([id, scale], i) =>
+    chart(id, [{ color: lanes[i].color, values: history.map(point => point.hashrate[i] / scale) }], '', stamps));
+  const differences = field => history.slice(1).map((point, i) => Math.max(0, point[field] - history[i][field]));
   chart('shares-chart', [{ color: lanes[0].color, values: differences('accepted') },
-    { color: lanes[2].color, values:differences('rejected') }], 'shares', stamps.slice(1));
-  const memory = history.map(p => p.rss_bytes / 1048576);
+    { color: lanes[2].color, values: differences('rejected') }], 'shares', stamps.slice(1));
+  const memory = history.map(point => point.rss_bytes / 1048576);
   chart('memory-chart', [{ color: lanes[1].color, values: memory }], 'MiB', stamps);
   if (memory.length) show('memory-trend', number.format(Math.max(...memory)) + ' MiB sampled peak');
 }
 
+let activityExpanded = false;
+const activityPreviewLimit = 6;
+
 function activityTable(data) {
   const root = byID('activity');
   root.replaceChildren();
-  for (const item of data.activity || []) {
+  const activity = data.activity || [];
+  activity.forEach((item, index) => {
     const row = element('tr', null, root);
-    const lane = lanes.find(l => l.wire === item.algorithm);
+    if (index >= activityPreviewLimit) row.className = 'activity-older';
+    const lane = lanes.find(candidate => candidate.wire === item.algorithm);
     tableCell(row, 'Found', new Date(item.time).toLocaleString());
     tableCell(row, 'Worker', item.worker);
     tableCell(row, 'Algorithm', lane?.name || item.algorithm);
@@ -222,12 +309,17 @@ function activityTable(data) {
     const status = tableCell(row, 'Publication', item.outcome === 'published' ? 'Published' : item.outcome);
     status.className = 'outcome ' + (item.outcome === 'published' ? 'published' : '');
     if (item.outcome === 'published') status.title = 'Successful local P2P handoff; inclusion and payment are unverified.';
+  });
+  if (!activity.length) {
+    const empty = element('td', 'No ordinary workshares found yet.', element('tr', null, root));
+    empty.colSpan = 7; empty.className = 'activity-empty';
   }
-  if (!(data.activity || []).length) {
-    const empty=element('td','No ordinary workshares found yet.',element('tr',null,root));
-    empty.colSpan=7; empty.className='activity-empty';
-  }
-  show('activity-note',data.worker_history_evictions ? 'Some older worker attribution totals have aged out of the bounded history.' : '');
+  const toggle = byID('activity-toggle');
+  toggle.hidden = activity.length <= activityPreviewLimit;
+  toggle.textContent = activityExpanded ? 'Show only the latest ' + activityPreviewLimit + ' workshares' : 'Show ' + Math.max(0, activity.length - activityPreviewLimit) + ' older workshares';
+  toggle.setAttribute('aria-expanded', String(activityExpanded));
+  byID('activity-panel').classList.toggle('show-all', activityExpanded);
+  show('activity-note', data.worker_history_evictions ? 'Some older worker attribution totals have aged out of the bounded history.' : '');
 }
 
 function render(data) {
@@ -257,11 +349,11 @@ function render(data) {
   show('historical-count', '(' + history.length + ')');
   workerTable(history, 'historical-workers', true);
   ['sha-rate', 'scrypt-rate', 'kawpow-rate'].forEach((id, i) => {
-    const total = workers.filter(w => w.algorithm === lanes[i].stats)
-      .reduce((sum, w) => sum + (w.estimated_hashes_per_second || 0), 0);
+    const total = workers.filter(worker => worker.algorithm === lanes[i].stats)
+      .reduce((sum, worker) => sum + (worker.estimated_hashes_per_second || 0), 0);
     show(id, rate(total));
   });
-  const modeLabel = data.publication_mode === 'off' ? 'Read-only • publication disabled' :
+  const modeLabel = data.publication_mode === 'off' ? 'Read-only · publication disabled' :
     data.publication_mode === 'sustained' ? 'Sustained publication enabled' : 'Pilot publication enabled';
   show('mode-badge', modeLabel);
   byID('mode-badge').className = 'mode-badge ' + (data.publication_mode === 'sustained' ? 'sustained' : '');
@@ -271,15 +363,17 @@ function render(data) {
   lanes.forEach((lane, i) => {
     const endpoint = data.stratum_endpoints?.[i];
     const status = !endpoint ? 'disabled' : laneReady[i] ? 'template ready' : 'waiting for template';
-    element('span', lane.name + ' · ' + (endpoint || 'disabled') + (endpoint ? ' · ' + status : ''), endpoints);
+    const item = element('span', null, endpoints);
+    element('strong', lane.name, item);
+    element('span', (endpoint || 'disabled') + (endpoint ? ' · ' + status : ''), item);
   });
   activityTable(data);
-  const pub = byID('publication');
-  pub.replaceChildren();
+  const publication = byID('publication');
+  publication.replaceChildren();
   const other = [];
   const columns = ['ordinary_qualified', 'publication_attempts', 'local_gossip_accepted', 'publication_withheld', 'full_block_class_local'];
   for (const lane of lanes) {
-    const row = element('tr', null, pub);
+    const row = element('tr', null, publication);
     const stats = data.publication?.[lane.wire] || {};
     tableCell(row, 'Algorithm', lane.name);
     const labels = ['Qualified', 'Attempts', 'Published', 'Withheld', 'Full-block class'];
@@ -294,17 +388,92 @@ function render(data) {
   show('updated', 'Last successful refresh ' + new Date().toLocaleTimeString() + (last ? ' · sample ' + new Date(last.unix * 1000).toLocaleTimeString() : ''));
 }
 
+let refreshTimer;
+let refreshInFlight = false;
+let latestData = null;
+
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
+  const button = byID('refresh-button');
+  button.disabled = true;
+  button.textContent = 'Refreshing…';
   try {
-    const response = await fetch('/api/v1/telemetry', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-    if (!response.ok) throw new Error('telemetry response');
-    render(await response.json());
-  } catch {
-    show('status', 'Telemetry unavailable');
-    byID('status').className = 'status waiting';
+    let data;
+    try {
+      const response = await fetch('/api/v1/telemetry', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      if (!response.ok) throw new Error('telemetry response');
+      data = await response.json();
+    } catch {
+      document.body.dataset.telemetry = 'offline';
+      show('connection-label', 'Telemetry unavailable');
+      show('status', 'Telemetry unavailable');
+      byID('status').className = 'status waiting';
+      show('updated', 'Refresh failed · automatic retry in 5 seconds');
+      return;
+    }
+    try {
+      render(data);
+      latestData = data;
+      document.body.dataset.telemetry = 'online';
+      show('connection-label', 'Live · 5s refresh');
+    } catch (error) {
+      // A display defect must not be misreported as a miner connectivity failure.
+      console.error('Dashboard rendering failed', error);
+      document.body.dataset.telemetry = 'error';
+      show('connection-label', 'Display error');
+      show('status', 'Display error');
+      byID('status').className = 'status waiting';
+      show('updated', 'Telemetry received, but the dashboard could not render it');
+    }
   } finally {
-    setTimeout(refresh, 5000);
+    refreshInFlight = false;
+    button.disabled = false;
+    button.textContent = 'Refresh now';
+    refreshTimer = setTimeout(refresh, 5000);
   }
 }
+
+byID('refresh-button').addEventListener('click', () => {
+  clearTimeout(refreshTimer);
+  refresh();
+});
+
+byID('activity-toggle').setAttribute('aria-controls', 'activity');
+byID('activity-toggle').addEventListener('click', () => {
+  activityExpanded = !activityExpanded;
+  byID('activity-panel').classList.toggle('show-all', activityExpanded);
+  byID('activity-toggle').setAttribute('aria-expanded', String(activityExpanded));
+  byID('activity-toggle').textContent = activityExpanded ? 'Show only the latest ' + activityPreviewLimit + ' workshares' : 'Show older workshares';
+});
+
+const navLinks = Array.from(document.querySelectorAll('.section-nav a'));
+function activateNav(active) {
+  for (const link of navLinks) {
+    const selected = link === active;
+    link.classList.toggle('active', selected);
+    if (selected) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+}
+for (const link of navLinks) {
+  link.addEventListener('click', () => activateNav(link));
+}
+if ('IntersectionObserver' in window) {
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const active = navLinks.find(link => link.hash === '#' + entry.target.id);
+      if (active) activateNav(active);
+    }
+  }, { rootMargin: '-18% 0px -68% 0px', threshold: 0 });
+  navLinks.forEach(link => observer.observe(document.querySelector(link.hash)));
+}
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (latestData) charts(latestData.history || []); }, 120);
+});
 
 refresh();
