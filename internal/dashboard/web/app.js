@@ -5,10 +5,11 @@ const byID = id => document.getElementById(id);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const difficultyNumber = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 9 });
 const lanes = [
-  { name: 'SHA-BCH', stats: 'sha256', wire: 'SHA_BCH', color: '#00d9a3' },
-  { name: 'Scrypt', stats: 'scrypt', wire: 'Scrypt', color: '#38bdfa' },
-  { name: 'KawPoW', stats: 'kawpow', wire: 'Kawpow', color: '#f2bd4a' },
+  { name: 'SHA-BCH', stats: 'sha256', wire: 'SHA_BCH', color: '--series-sha' },
+  { name: 'Scrypt', stats: 'scrypt', wire: 'Scrypt', color: '--series-scrypt' },
+  { name: 'KawPoW', stats: 'kawpow', wire: 'Kawpow', color: '--series-kawpow' },
 ];
+const cssColor = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 function show(id, value) {
   const node = byID(id);
@@ -229,9 +230,9 @@ function chart(id, series, units = '', stamps = []) {
   const left = 48, right = width - 5, top = 9, bottom = height - 20;
   if (right <= left || bottom <= top) return;
   const ceiling = Math.max(...series.flatMap(item => item.values), 0.01);
-  context.font = '10px "Fira Code", monospace';
-  context.fillStyle = '#a8b0ab';
-  context.strokeStyle = '#303431';
+  context.font = '10px "Cascadia Mono", "Liberation Mono", monospace';
+  context.fillStyle = cssColor('--muted');
+  context.strokeStyle = cssColor('--line');
   context.lineWidth = 1;
   context.textAlign = 'right';
   for (const fraction of [0, 0.5, 1]) {
@@ -248,7 +249,8 @@ function chart(id, series, units = '', stamps = []) {
   }
   for (const item of series) {
     if (item.values.length < 2) continue;
-    context.beginPath(); context.lineWidth = 1.8; context.strokeStyle = item.color;
+    const seriesColor = item.color.startsWith('--') ? cssColor(item.color) : item.color;
+    context.beginPath(); context.lineWidth = 1.8; context.strokeStyle = seriesColor;
     item.values.forEach((value, i) => {
       const x = left + i * (right - left) / (item.values.length - 1);
       const y = bottom - (bottom - top) * value / ceiling;
@@ -258,31 +260,50 @@ function chart(id, series, units = '', stamps = []) {
     if (series.length === 1) {
       context.lineTo(right, bottom); context.lineTo(left, bottom); context.closePath();
       const fill = context.createLinearGradient(0, top, 0, bottom);
-      fill.addColorStop(0, item.color + '24'); fill.addColorStop(1, item.color + '00');
-      context.fillStyle = fill; context.fill();
+      fill.addColorStop(0, seriesColor); fill.addColorStop(1, 'transparent');
+      context.save(); context.globalAlpha = .12;
+      context.fillStyle = fill; context.fill(); context.restore();
     }
   }
 }
 
 function charts(history) {
   const stamps = history.map(point => point.unix);
-  [['sha-chart', 1e12], ['scrypt-chart', 1e9], ['kawpow-chart', 1e6]].forEach(([id, scale], i) =>
-    chart(id, [{ color: lanes[i].color, values: history.map(point => point.hashrate[i] / scale) }], '', stamps));
+  [['sha-chart', 1e12, 'TH/s'], ['scrypt-chart', 1e9, 'GH/s'], ['kawpow-chart', 1e6, 'MH/s']].forEach(([id, scale, unit], i) => {
+    const values = history.map(point => point.hashrate[i] / scale);
+    chart(id, [{ color: lanes[i].color, values }], '', stamps);
+    show(id + '-value', values.length ? number.format(values.at(-1)) + ' ' + unit : unit);
+  });
   const differences = field => history.slice(1).map((point, i) => Math.max(0, point[field] - history[i][field]));
   chart('shares-chart', [{ color: lanes[0].color, values: differences('accepted') },
     { color: lanes[2].color, values: differences('rejected') }], 'shares', stamps.slice(1));
   const memory = history.map(point => point.rss_bytes / 1048576);
   chart('memory-chart', [{ color: lanes[1].color, values: memory }], 'MiB', stamps);
-  if (memory.length) show('memory-trend', number.format(Math.max(...memory)) + ' MiB sampled peak');
+  if (memory.length) {
+    show('memory-chart-value', number.format(memory.at(-1)) + ' MiB');
+    show('memory-trend', number.format(Math.max(...memory)) + ' MiB sampled peak');
+  }
 }
 
 let activityExpanded = false;
+let activityQuery = '';
+let activityLane = 'all';
+let activityOutcome = 'all';
 const activityPreviewLimit = 6;
 
 function activityTable(data) {
   const root = byID('activity');
   root.replaceChildren();
-  const activity = data.activity || [];
+  const retained = data.activity || [];
+  const query = activityQuery.trim().toLowerCase();
+  const activity = retained.filter(item => {
+    if (activityLane !== 'all' && item.algorithm !== activityLane) return false;
+    if (activityOutcome === 'published' && item.outcome !== 'published') return false;
+    if (activityOutcome === 'unpublished' && item.outcome === 'published') return false;
+    if (!query) return true;
+    return [item.worker, item.algorithm, item.payout_address, item.payout_ledger, item.workshare, item.proof, item.outcome]
+      .filter(Boolean).some(value => String(value).toLowerCase().includes(query));
+  });
   activity.forEach((item, index) => {
     const row = element('tr', null, root);
     if (index >= activityPreviewLimit) row.className = 'activity-older';
@@ -311,15 +332,69 @@ function activityTable(data) {
     if (item.outcome === 'published') status.title = 'Successful local P2P handoff; inclusion and payment are unverified.';
   });
   if (!activity.length) {
-    const empty = element('td', 'No ordinary workshares found yet.', element('tr', null, root));
+    const message = retained.length ? 'No retained workshares match these filters.' : 'No ordinary workshares found yet.';
+    const empty = element('td', message, element('tr', null, root));
     empty.colSpan = 7; empty.className = 'activity-empty';
   }
+  const visibleCount = activityExpanded ? activity.length : Math.min(activity.length, activityPreviewLimit);
+  show('activity-filter-count', activity.length + ' of ' + retained.length + ' matched · ' + visibleCount + ' visible');
   const toggle = byID('activity-toggle');
   toggle.hidden = activity.length <= activityPreviewLimit;
   toggle.textContent = activityExpanded ? 'Show only the latest ' + activityPreviewLimit + ' workshares' : 'Show ' + Math.max(0, activity.length - activityPreviewLimit) + ' older workshares';
   toggle.setAttribute('aria-expanded', String(activityExpanded));
   byID('activity-panel').classList.toggle('show-all', activityExpanded);
   show('activity-note', data.worker_history_evictions ? 'Some older worker attribution totals have aged out of the bounded history.' : '');
+}
+
+function circuitStage(id, value, ready) {
+  show(id, value);
+  const node = byID(id.replace('circuit-', 'circuit-node-'));
+  if (typeof ready !== 'boolean') node.removeAttribute('data-ready');
+  else node.dataset.ready = String(ready);
+}
+
+function renderCircuit(data, workers) {
+  const readyTemplates = (data.template_ready || []).filter(Boolean).length;
+  circuitStage('circuit-peers', number.format(data.peer_count) + ' connected', data.peer_count > 0);
+  circuitStage('circuit-frontier', data.frontier ? 'Independently verified' : 'Awaiting evidence', Boolean(data.frontier));
+  circuitStage('circuit-templates', readyTemplates + ' / 3 ready', readyTemplates > 0);
+  const issuanceOpen = data.issuance_ready && data.local_ready;
+  circuitStage('circuit-issuance', issuanceOpen ? 'Credit open' : data.issuance_ready ? 'Local credit fenced' : 'Issuance fenced', issuanceOpen);
+  circuitStage('circuit-workers', workers.length + ' authorized', workers.length > 0);
+  circuitStage('circuit-publication', data.publication_mode === 'off' ? 'Read-only' : data.publication_mode, data.publication_mode === 'off' ? undefined : true);
+}
+
+function renderRejectionReasons(totals) {
+  const reasons = new Map();
+  let rejected = 0;
+  for (const work of totals) {
+    rejected += work.rejected || 0;
+    for (const [reason, count] of Object.entries(work.rejected_by_reason || {})) {
+      reasons.set(reason, (reasons.get(reason) || 0) + count);
+    }
+  }
+  show('rejection-total', number.format(rejected) + ' total refusals');
+  const root = byID('rejection-reasons');
+  root.replaceChildren();
+  const ranked = Array.from(reasons.entries()).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) {
+    const empty = element('p', rejected ? 'Refusal reason detail is not present in this snapshot.' : 'No rejected shares in this process window.', root);
+    empty.className = 'empty-state';
+    return;
+  }
+  const largest = ranked[0][1];
+  for (const [reason, count] of ranked) {
+    const row = element('div', null, root);
+    row.className = 'reason-row';
+    const head = element('div', null, row);
+    head.className = 'reason-head';
+    element('strong', reason.replaceAll('_', ' '), head);
+    element('span', number.format(count) + ' · ' + percent(count, rejected), head);
+    const track = element('div', null, row);
+    track.className = 'reason-track';
+    const bar = element('i', null, track);
+    bar.style.setProperty('--share', (100 * count / largest).toFixed(2) + '%');
+  }
 }
 
 function render(data) {
@@ -335,6 +410,7 @@ function render(data) {
   show('accepted', number.format(count('accepted')));
   show('rejected', number.format(count('rejected')));
   show('rejection-rate', percent(count('rejected'), count('submitted')));
+  renderRejectionReasons(totals);
   show('peer-count', number.format(data.peer_count));
   show('rss', data.rss_bytes ? number.format(data.rss_bytes / 1048576) + ' MiB' : '—');
   show('cpu', number.format(data.cpu_percent_one_core) + '%');
@@ -343,6 +419,7 @@ function render(data) {
     ' · ' + data.unresolved + ' pending observations');
   const workers = data.workers || [];
   show('worker-count', workers.length + (workers.length === 1 ? ' worker' : ' workers'));
+  renderCircuit(data, workers);
   workerTable(workers, 'workers');
   const history = data.historical_workers || [];
   byID('historical-panel').hidden = !history.length;
@@ -446,6 +523,42 @@ byID('activity-toggle').addEventListener('click', () => {
   byID('activity-toggle').setAttribute('aria-expanded', String(activityExpanded));
   byID('activity-toggle').textContent = activityExpanded ? 'Show only the latest ' + activityPreviewLimit + ' workshares' : 'Show older workshares';
 });
+
+for (const id of ['activity-search', 'activity-lane', 'activity-outcome']) {
+  byID(id).addEventListener(id === 'activity-search' ? 'input' : 'change', event => {
+    activityQuery = byID('activity-search').value;
+    activityLane = byID('activity-lane').value;
+    activityOutcome = byID('activity-outcome').value;
+    activityExpanded = false;
+    if (latestData) activityTable(latestData);
+  });
+}
+
+const themeColors = { intelligence: '#050810', tactical: '#0a130e', daylight: '#fffcf7' };
+function setTheme(theme, persist = true) {
+  const selected = Object.hasOwn(themeColors, theme) ? theme : 'intelligence';
+  document.documentElement.dataset.theme = selected;
+  document.querySelector('meta[name="theme-color"]').content = themeColors[selected];
+  for (const button of document.querySelectorAll('[data-theme-choice]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.themeChoice === selected));
+  }
+  if (persist) {
+    try { localStorage.setItem('quai-dashboard-theme', selected); } catch { /* Storage is optional. */ }
+  }
+  if (latestData) charts(latestData.history || []);
+}
+let initialTheme = 'intelligence';
+try { initialTheme = localStorage.getItem('quai-dashboard-theme') || initialTheme; } catch { /* Storage is optional. */ }
+setTheme(initialTheme, false);
+for (const button of document.querySelectorAll('[data-theme-choice]')) {
+  button.addEventListener('click', () => setTheme(button.dataset.themeChoice));
+}
+
+function updateClock() {
+  show('clock', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
+}
+updateClock();
+setInterval(updateClock, 1000);
 
 const navLinks = Array.from(document.querySelectorAll('.section-nav a'));
 function activateNav(active) {
