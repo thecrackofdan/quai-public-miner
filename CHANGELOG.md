@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.1.0-beta.5 — prerelease
+
+- Enter bounded fresh public bootstrap after recoverable peer/witness, depth or
+  dispatch exhaustion rather than terminating automatic mining immediately.
+- Rediscover public seeds and hierarchical DHT providers on the existing host,
+  independently verify a fresh anchor/frontier, persist its checkpoint, then
+  replace the mining window while templates and issuance remain fenced.
+- Bound each fresh recovery episode to three attempts with 5/15-second backoff;
+  retain conflicting evidence and integrity failures for explicit review.
+- Include the one-second bounded share-settlement experiment with final guard
+  reauthorization and the unchanged 250 ms socket-write deadline.
+- Add archived deep-outage recovery, checkpoint-failure and race coverage.
+  Hardware-backed recovery, publication, rewards and endurance remain open.
+
 ## v0.1.0-beta.4 — prerelease
 
 - Reconnect bounded seed cohorts during native recovery and discover stock

@@ -1,9 +1,10 @@
-# Beta.3 qualification
+# Beta.5 qualification
 
-See [beta.4 release notes](../RELEASE-NOTES.md) for completed controlled startup,
-notification, recovery, storage and ownership tests and for the remaining
-hardware, publication, wallet and endurance gates. The entries below describe
-historical qualification for earlier builds.
+See [beta.5 release notes](../RELEASE-NOTES.md) for the focused fresh-bootstrap,
+checkpoint, follower-resume and race checks, the exact source qualification
+scope, and the remaining hardware, long-outage, publication, wallet and endurance
+gates. A full inherited-suite pass is not claimed. The entries below describe
+historical qualification for earlier builds and are not beta.5 hardware evidence.
 
 # Qualification and limits
 
