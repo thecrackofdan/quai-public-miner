@@ -62,7 +62,7 @@ func (f *publicFrontier) keep(ctx int, w *types.WorkObject) error {
 	key := frontierKey{ctx, w.Hash()}
 	if stored := f.objects[key].work; stored != nil {
 		if w.SealHash() != stored.SealHash() {
-			return errors.New("inconsistent sealed object at exact hash")
+			return fmt.Errorf("%w: inconsistent sealed object at exact hash", errFrontierEvidenceConflict)
 		}
 		return nil
 	}

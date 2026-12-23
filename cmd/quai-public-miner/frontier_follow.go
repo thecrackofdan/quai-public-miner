@@ -111,7 +111,7 @@ func verifiedKnotOrigin(ctx context.Context, height uint64, hash common.Hash, so
 			continue
 		}
 		if first.SealHash() != w.SealHash() || first.UncleHash() != types.CalcUncleHash(first.Uncles()) || w.UncleHash() != types.CalcUncleHash(w.Uncles()) {
-			return nil, errors.New("reviewed Prime knot has inconsistent origin evidence")
+			return nil, fmt.Errorf("%w: reviewed Prime knot has inconsistent origin evidence", errFrontierEvidenceConflict)
 		}
 		stamp := time.Unix(int64(w.Time()), 0)
 		t := now()
@@ -203,7 +203,8 @@ func frontierRecoveryRequired(w *types.WorkObject, err error) error {
 
 func hardFrontierLimit(err error) bool {
 	var refusal *reviewedFrontierError
-	return errors.As(err, &refusal) || errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity) || errors.Is(err, errFrontierRepresentation)
+	return errors.As(err, &refusal) || errors.Is(err, errFrontierFloor) || errors.Is(err, errFrontierCapacity) ||
+		errors.Is(err, errFrontierRepresentation) || errors.Is(err, errFrontierEvidenceConflict)
 }
 
 func (p *publicPeers) frontierRange(ctx context.Context, f *publicFrontier, tip *types.WorkObject) (*types.WorkObject, error) {
