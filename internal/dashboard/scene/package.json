@@ -1,0 +1,15 @@
+{
+  "name": "quai-dashboard-scene",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned Three.js circuit scene for the Quai Public Miner dashboard. Rebuild with: npm ci && npm run build.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --outfile=../web/scene.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.188.0"
+  }
+}

@@ -134,13 +134,13 @@ func (d *dashboard) serveMode(w http.ResponseWriter, r *http.Request, apiOnly bo
 		} else {
 			http.Error(w, "telemetry warming up", http.StatusServiceUnavailable)
 		}
-	case "/", "/style.css", "/app.js":
+	case "/", "/style.css", "/app.js", "/scene.js":
 		path := r.URL.Path
 		if path == "/" {
 			path = "/index.html"
 		}
 		body, _ := assets.ReadFile("web" + path)
-		mime := map[string]string{"/index.html": "text/html", "/style.css": "text/css", "/app.js": "text/javascript"}
+		mime := map[string]string{"/index.html": "text/html", "/style.css": "text/css", "/app.js": "text/javascript", "/scene.js": "text/javascript"}
 		w.Header().Set("Content-Type", mime[path]+"; charset=utf-8")
 		w.Write(body)
 	default:
