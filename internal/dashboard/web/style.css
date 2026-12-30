@@ -46,7 +46,11 @@ small { display: block; color: var(--muted); font-size: .65rem; }
 
 .scene { position: relative; min-height: 0; background: #080e18; }
 .scene-frame { width: 100%; height: 100%; position: relative; isolation: isolate; overflow: hidden;
-  background: radial-gradient(ellipse 62% 82% at 51% 51%, #14273b 0%, #0c1727 46%, #080e18 83%); }
+  background:
+    radial-gradient(ellipse 38% 59% at 51% 46%, #18334b99, transparent 87%),
+    radial-gradient(ellipse 45% 33% at 64% 71%, #173f6538, transparent 92%),
+    radial-gradient(ellipse 35% 29% at 31% 28%, #382b5938, transparent 96%),
+    radial-gradient(ellipse at 50% 53%, #0f1c2c, #080e18 82%); }
 .scene-frame::before {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
   background: repeating-linear-gradient(0deg, transparent 0 69px, #8fbaff09 70px 71px), repeating-linear-gradient(90deg, transparent 0 69px, #8fbaff09 70px 71px);

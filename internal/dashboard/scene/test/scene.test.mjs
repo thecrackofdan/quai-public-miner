@@ -168,7 +168,9 @@ test('catalog and object pools remain bounded at maximum retained input', () => 
   assert.equal(catalog.filter(target => target.kind === 'refusal' && target.index >= 0).length, REFUSAL_BAR_LIMIT);
   const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: fakeRenderer, reducedMotion: true });
   scene.renderState(data);
-  assert.equal(scene.metrics().interactiveCount, 3 + 1 + 3 + WORKER_NODE_LIMIT + LEDGER_BLOCK_LIMIT + REFUSAL_BAR_LIMIT + 5 + 3);
+  // The hierarchy has three shell targets and two orbital tracks.
+  // Signals, rejection reasons and ledger rows are contextual details.
+  assert.equal(scene.metrics().interactiveCount, 5 + 1 + 3 + 3 + WORKER_NODE_LIMIT);
   scene.destroy();
 });
 
@@ -228,7 +230,11 @@ test('quality presets, suspended scheduling and disposal are explicit', () => {
   scene.setQuality('low');
   assert.equal(scene.metrics().frameCap, 20);
   assert.equal(scene.metrics().pixelRatio, 1);
+  assert.equal(scene.metrics().atmosphere, 0);
+  scene.setQuality('balanced');
+  assert.equal(scene.metrics().atmosphere, 62);
   scene.setQuality('high');
+  assert.equal(scene.metrics().atmosphere, 150);
   assert.equal(scene.metrics().frameCap, 45);
   assert.equal(scene.metrics().pixelRatio, 1.5);
   scene.setVisible(false);
@@ -240,4 +246,36 @@ test('quality presets, suspended scheduling and disposal are explicit', () => {
   scene.destroy();
   assert.equal(disposed, 1);
   assert.equal(scene.metrics().disposed, true);
+});
+
+test('the frontier only illuminates on forward observations from the same live process', () => {
+  const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: fakeRenderer });
+  const observe = (phase, zone, uptime, process = 1, stale = false) => {
+    scene.renderState({
+      status: phase, issuance_ready: phase === 'ready',
+      process_id: process, uptime_seconds: uptime,
+      frontier: { prime: 50, region: 500, zone },
+    }, { stale });
+  };
+  observe('startup', 100, 5);
+  assert.equal(scene.metrics().phase, 'startup');
+  assert.equal(scene.metrics().frontierPulse, false);
+  observe('fresh_bootstrap', 100, 10);
+  assert.equal(scene.metrics().phase, 'recovery');
+  observe('frontier_verification', 100, 15);
+  assert.equal(scene.metrics().phase, 'verification');
+  observe('ready', 101, 20);
+  assert.equal(scene.metrics().phase, 'mining');
+  assert.equal(scene.metrics().frontierPulse, true);
+  observe('ready', 101, 20, 1, true);
+  assert.equal(scene.metrics().phase, 'offline');
+  assert.equal(scene.metrics().frontierPulse, false);
+  observe('ready', 110, 25);
+  assert.equal(scene.metrics().frontierPulse, false);
+  observe('ready', 112, 5, 2);
+  assert.equal(scene.metrics().frontierPulse, false);
+  scene.setMotion(false);
+  observe('ready', 113, 10, 2);
+  assert.equal(scene.metrics().frontierPulse, false);
+  scene.destroy();
 });
