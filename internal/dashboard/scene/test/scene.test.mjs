@@ -168,9 +168,9 @@ test('catalog and object pools remain bounded at maximum retained input', () => 
   assert.equal(catalog.filter(target => target.kind === 'refusal' && target.index >= 0).length, REFUSAL_BAR_LIMIT);
   const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: fakeRenderer, reducedMotion: true });
   scene.renderState(data);
-  // The hierarchy has three shell targets and two orbital tracks.
+  // The hierarchy has three shell targets, two decks and the outer track.
   // Signals, rejection reasons and ledger rows are contextual details.
-  assert.equal(scene.metrics().interactiveCount, 5 + 1 + 3 + 3 + WORKER_NODE_LIMIT);
+  assert.equal(scene.metrics().interactiveCount, 6 + 1 + 3 + 3 + WORKER_NODE_LIMIT);
   scene.destroy();
 });
 
@@ -214,7 +214,7 @@ test('handoffs and counter deltas ignore initial records, reconnects and resets'
     update({ state, data: { process_id: pid, uptime_seconds: uptime, totals: { sha256: { accepted, rejected: 1 } }, activity } });
   assert.deepEqual(send(5, 10, [record('old')]), { delta: null, handoffs: [] });
   assert.deepEqual(send(10, 12, [record('new'), record('old'), record('ignored', 'withheld')]),
-    { delta: { accepted: 2, rejected: 0 }, handoffs: [0] });
+    { delta: { accepted: 2, rejected: 0 }, handoffs: [0], acceptedByLane: [{index: 0, increase: 2}] });
   assert.deepEqual(send(15, 12, [record('new')]), { delta: null, handoffs: [] });
   assert.deepEqual(send(15, 12, [record('new')], 'offline'), {});
   assert.deepEqual(send(25, 16, [record('offline')]), { delta: null, handoffs: [] });
@@ -277,5 +277,23 @@ test('the frontier only illuminates on forward observations from the same live p
   scene.setMotion(false);
   observe('ready', 113, 10, 2);
   assert.equal(scene.metrics().frontierPulse, false);
+  scene.destroy();
+});
+
+test('per-lane packets need a positive accepted delta and stop under reduced motion', () => {
+  const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: fakeRenderer });
+  scene.pulse({accepted: 0, rejected: 3});
+  assert.equal(scene.metrics().sharePackets, 0);
+  scene.pulse({accepted: 2, rejected: 0},[{index: 1, increase: 2}]);
+  assert.equal(scene.metrics().sharePackets, 1);
+  scene.setVisible(false);
+  assert.equal(scene.metrics().sharePackets, 0);
+  scene.setVisible(true);
+  scene.playIntro();
+  assert.equal(scene.metrics().intro, true);
+  scene.setMotion(false);
+  assert.equal(scene.metrics().intro, false);
+  scene.playIntro();
+  assert.equal(scene.metrics().intro, false);
   scene.destroy();
 });

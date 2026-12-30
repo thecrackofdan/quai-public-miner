@@ -65,6 +65,7 @@ export function createCircuitScene(options = {}) {
     reducedMotion = false,
     onSelect = () => {},
     initialQuality = 'balanced',
+    onProject = () => {},
   } = options;
 
   let renderer;
@@ -83,6 +84,10 @@ export function createCircuitScene(options = {}) {
   let focusTheta = orbit.theta;
   let focusPhi = orbit.phi;
   let focusing = false;
+  let entry = null;
+  let showcase = false;
+  let workerLabels = false;
+  const projected = new THREE.Vector3();
   const interactive = [];
   let currentPalette = palette;
   const pulseColors = { accepted: '#85dffa', rejected: '#f79875' };
@@ -119,6 +124,7 @@ export function createCircuitScene(options = {}) {
     canvas.style.cursor = hoveredObject ? 'pointer' : '';
   };
   const focus = (object, resetOrbit = false) => {
+    entry = null;
     const heading = resetOrbit ? CAMERA_DEFAULT.theta : orbit.theta;
     focusTheta = orbit.theta + Math.atan2(Math.sin(heading - orbit.theta), Math.cos(heading - orbit.theta));
     focusPhi = resetOrbit ? CAMERA_DEFAULT.phi : orbit.phi;
@@ -209,7 +215,8 @@ export function createCircuitScene(options = {}) {
     for (let slot=0; slot<WORKER_NODE_LIMIT; slot++) {
       const item=connected[slot];
       const lane=LANES.findIndex(entry=>entry.stats===item?.worker.algorithm);
-      network.setWorker(slot,lane,item?.index,lane<0 ? 0 : laneSlots[lane]++,stale);
+      network.setWorker(slot,lane,item?.index,lane<0 ? 0 : laneSlots[lane]++,stale,item?.worker,
+        !stale && Boolean(data?.issuance_ready && data?.template_ready?.[lane]));
     }
     network.finishWorkers();
     updateSelection();
@@ -217,7 +224,7 @@ export function createCircuitScene(options = {}) {
     kick();
   };
 
-  const pulse = delta => {
+  const pulse = (delta, acceptedByLane = []) => {
     // Reduced motion and Pause motion suppress pulse animation entirely.
     if (!delta || !motionEnabled || !active || stale) return;
     for (const ring of rings) {
@@ -226,6 +233,14 @@ export function createCircuitScene(options = {}) {
         ring.intensity = Math.min(0.35 + delta[ring.kind] / PULSE_LIMIT, 1);
         ring.mesh.visible = true;
       }
+    }
+    for (const {index,increase} of acceptedByLane) {
+      const lane=publicationGates[index];
+      if (!lane) continue;
+      lane.shareAge=0;
+      lane.shareStrength=.55+Math.min(increase/PULSE_LIMIT,.44);
+      lane.sharePacket.position.copy(lane.link.v3);
+      lane.sharePacket.visible=true;
     }
     dirty = true;
     kick();
@@ -239,6 +254,7 @@ export function createCircuitScene(options = {}) {
       gate.marker.position.copy(gate.link.v0);
       gate.elapsed = 0;
       gate.marker.visible = true;
+      gate.tail.visible = quality === 'high';
     }
     kick();
   };
@@ -262,7 +278,7 @@ export function createCircuitScene(options = {}) {
     for (const hit of raycaster.intersectObjects(candidates,true)) {
       let object=hit.object;
       while (object && !targetOf(object)) object=object.parent;
-      if (!object) continue;
+      if (!object || (hit.object.isLine && hit.object.material.visible === false)) continue;
       if (object.userData.shellRadius) {
         normal.copy(hit.point).sub(object.position).normalize();
         // Optically clear areas let a click reach the core or relays behind.
@@ -283,6 +299,7 @@ export function createCircuitScene(options = {}) {
   };
   const onPointerDown = event => {
     focusing = false;
+    entry = null;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     canvas.setPointerCapture?.(event.pointerId);
     if (pointers.size === 1) {
@@ -332,6 +349,7 @@ export function createCircuitScene(options = {}) {
   const onWheel = event => {
     event.preventDefault();
     focusing = false;
+    entry = null;
     orbit.radius = THREE.MathUtils.clamp(orbit.radius * (1 + event.deltaY * 0.001), CAMERA_MIN, CAMERA_MAX);
     dirty = true;
     kick();
@@ -355,7 +373,7 @@ export function createCircuitScene(options = {}) {
       default: handled = false;
     }
     if (handled) {
-      if (event.key.startsWith('Arrow') || ['+','=','-','_'].includes(event.key)) focusing = false;
+      if (event.key.startsWith('Arrow') || ['+','=','-','_'].includes(event.key)) { focusing = false; entry = null; }
       event.preventDefault(); dirty = true; kick();
     }
   };
@@ -397,6 +415,7 @@ export function createCircuitScene(options = {}) {
     camera.aspect = width / height;
     viewportScale = camera.aspect < 1 ? Math.min(1.84, 1.02 / camera.aspect) : 1;
     network.setPixelScale(currentDpr);
+    network.setFraming(mobile);
     camera.updateProjectionMatrix();
     dirty = true;
     kick();
@@ -405,6 +424,7 @@ export function createCircuitScene(options = {}) {
     if (!Object.hasOwn(QUALITY, value) || destroyed) return;
     quality = value;
     network.setProfile(quality);
+    network.setFraming(mobile);
     due = 0;
     resize(width, height, deviceDpr, mobile);
   };
@@ -423,9 +443,10 @@ export function createCircuitScene(options = {}) {
     if (destroyed || !active) return;
     const ringActive = motionEnabled && rings.some(ring => ring.mesh.visible);
     const gatesActive = motionEnabled && publicationGates.some(gate => gate.marker.visible);
-    const auto = rotating && motionEnabled && hasData && !stale;
+    const auto = (rotating || showcase) && motionEnabled && hasData && !stale;
+    const sharesActive = motionEnabled && publicationGates.some(lane=>lane.sharePacket.visible);
     const detailAnimation = motionEnabled && !stale && QUALITY[quality].idle > 0;
-    const transient = auto || focusing || ringActive || gatesActive || network.frontierPulse;
+    const transient = auto || entry || focusing || ringActive || gatesActive || sharesActive || network.frontierPulse;
     if (!dirty && !transient && !detailAnimation) return;
     const interval = !dirty && !transient && detailAnimation ? 1000 / QUALITY[quality].idle : frameInterval;
     if (!dirty && due && now + .6 < due) { kick(); return; }
@@ -433,7 +454,17 @@ export function createCircuitScene(options = {}) {
     due += interval;
     const dt = previous ? Math.min((now - previous) / 1000, .10) : frameInterval / 1000;
     previous = now;
-    if (auto && !focusing) orbit.theta += dt * .13;
+    if (entry) {
+      entry.elapsed+=dt;
+      const progress=Math.min(1,entry.elapsed/2.8);
+      const eased=progress*progress*(3-2*progress);
+      orbit.theta=CAMERA_DEFAULT.theta-.79*(1-eased);
+      orbit.phi=CAMERA_DEFAULT.phi-.29*(1-eased);
+      orbit.radius=CAMERA_DEFAULT.radius-(mobile ? 3.2 : 4.4)*(1-eased);
+      if (progress>=1) entry=null;
+    } else if (auto && !focusing) {
+      orbit.theta+=dt*(showcase ? .085 : .13);
+    }
     if (focusing) {
       const step = 1 - Math.exp(-dt * 10);
       look.lerp(destination, step);
@@ -456,13 +487,40 @@ export function createCircuitScene(options = {}) {
       publicationGates.forEach((gate, index) => {
         if (!gate.marker.visible) return;
         gate.elapsed += dt / 1.11;
-        if (gate.elapsed >= 1) { gate.marker.visible = false; return; }
+        if (gate.elapsed >= 1) { gate.marker.visible = false; gate.tail.visible = false; return; }
         if (gate.elapsed < .7) gate.link.getPoint(gate.elapsed/.7,gate.marker.position);
         else gate.outward.getPoint((gate.elapsed-.7)/.3,gate.marker.position);
-        gate.marker.material.uniforms.strength.value=Math.min(1.4,(1-gate.elapsed)*5);
+        gate.marker.material.uniforms.strength.value=Math.min(1.7,(1-gate.elapsed)*5);
+        if (gate.tail.visible) {
+          const trailing=Math.max(0,gate.elapsed-.11);
+          if (trailing<.7) gate.link.getPoint(trailing/.7,gate.tail.position);
+          else gate.outward.getPoint((trailing-.7)/.3,gate.tail.position);
+          gate.tail.material.uniforms.strength.value=(1-gate.elapsed)*.86;
+        }
       });
     }
+    if (sharesActive) {
+      for (const lane of publicationGates) {
+        if (!lane.sharePacket.visible) continue;
+        lane.shareAge+=dt/1.04;
+        if (lane.shareAge>=1) { lane.sharePacket.visible=false; continue; }
+        lane.link.getPoint(1-lane.shareAge,lane.sharePacket.position);
+        lane.sharePacket.material.uniforms.strength.value=lane.shareStrength*Math.sin(Math.PI*lane.shareAge);
+      }
+    }
     applyCamera();
+    if (workerLabels) {
+      const anchors=[];
+      for (const anchor of network.workerAnchors()) {
+        projected.copy(anchor.position);
+        projected.y+=.27;
+        projected.project(camera);
+        if (projected.z<1 && projected.z>-1 && Math.abs(projected.x)<.92 && Math.abs(projected.y)<.83) {
+          anchors.push({ ...anchor, x:(projected.x+1)*width/2, y:(1-projected.y)*height/2, depth:projected.z });
+        }
+      }
+      onProject(anchors);
+    }
     if (motionEnabled && !stale) sceneTime+=dt;
     network.tick(sceneTime,dt,camera);
     renderer.render(scene, camera);
@@ -479,6 +537,21 @@ export function createCircuitScene(options = {}) {
     pulse,
     handoff,
     setQuality,
+    setWorkerLabels(value) {
+      workerLabels=Boolean(value);
+      if (!workerLabels) onProject([]);
+      dirty=true;
+      kick();
+    },
+    setShowcase(value) { showcase=Boolean(value); kick(); },
+    playIntro() {
+      if (!motionEnabled || !active || destroyed) return;
+      focusing=false;
+      look.copy(WORLD_CENTER);
+      entry={elapsed:0};
+      dirty=true;
+      kick();
+    },
     setRotation(value) { rotating = Boolean(value); kick(); },
     applyPalette,
     resetCamera,
@@ -513,11 +586,17 @@ export function createCircuitScene(options = {}) {
         handoffs: publicationGates.filter(gate => gate.marker.visible).length,
         quality, rotating, disposed: destroyed, cameraRadius: orbit.radius, cameraTheta: orbit.theta,
         phase: network.phase, atmosphere: network.atmosphere, frontierPulse: network.frontierPulse,
+        showcase, intro: Boolean(entry), workerLabels,
+        sharePackets: publicationGates.filter(lane=>lane.sharePacket.visible).length,
       };
     },
     setMotion(enabled) {
       motionEnabled = Boolean(enabled);
-      if (!motionEnabled) { clearPulses(); if (focusing) finishFocus(); }
+      if (!motionEnabled) {
+        clearPulses();
+        if (focusing) finishFocus();
+        if (entry) { entry=null; Object.assign(orbit,CAMERA_DEFAULT); look.copy(WORLD_CENTER); }
+      }
       dirty = true;
       kick();
     },
@@ -542,7 +621,7 @@ export function createCircuitScene(options = {}) {
         if (Array.isArray(object.material)) object.material.forEach(material => materials.add(material));
         else if (object.material) materials.add(object.material);
       });
-      network.disposeUnused(geometries);
+      network.disposeUnused(geometries,materials);
       geometries.forEach(geometry => geometry.dispose());
       materials.forEach(material => material.dispose());
       renderer.dispose?.();

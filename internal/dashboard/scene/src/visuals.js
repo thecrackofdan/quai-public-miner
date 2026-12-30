@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { art, plasmaFragment, coreVertex, makeCorona, createOrbitDeck, createSky, createChannel } from './spectacle.js';
 
 export const composition = {
   camera: { theta: .66, phi: 1.065, radius: 13.25 },
@@ -118,7 +119,7 @@ const spherical = (azimuth, height, radius) => new THREE.Vector3(
 const palette = [0xffc476, 0x5bdaff, 0xba91ff];
 const states = {
   startup: { tint: 0x809bbf, energy: .44, shell: .55 },
-  mining: { tint: 0x56b9f4, energy: .96, shell: 1 },
+  mining: { tint: art.core, energy: .96, shell: 1 },
   verification: { tint: 0xe2a666, energy: .76, shell: .77 },
   recovery: { tint: 0xb497ef, energy: .81, shell: .86 },
   offline: { tint: 0x6584a4, energy: .42, shell: .43 },
@@ -153,14 +154,18 @@ function stationGeometry(detailed, worker) {
     : [[rim(.219,.012),0,.201,0], [drum(.108,.137,.026,16),0,.224,0], [rim(.412,.013),0,.024,0],
       [box(.14,.035,.174),-.421,-.02,0], [box(.14,.035,.174),.421,-.02,0]];
   if (detailed && worker) {
-    body.push([box(.35,.026,.045),0,-.084,.1],[box(.35,.026,.045),0,-.084,-.1]);
+    body.push([box(.35,.026,.045),0,-.084,.1],[box(.35,.026,.045),0,-.084,-.1],
+      [box(.12,.075,.084),0,.042,.204],[drum(.018,.028,.13,6),0,.184,-.084]);
+    light.push([box(.069,.012,.020),0,.084,.21],[box(.037,.027,.027),0,.254,-.084]);
     for (const side of [-1,1]) {
       for (const z of [-.067,0,.067]) body.push([box(.19,.012,.011),side*.25,.04,z]);
     }
   }
   if (detailed && !worker) {
     for (const side of [-1,1]) {
-      body.push([box(.18,.17,.13),side*.35,.015,0],[box(.039,.23,.045),side*.28,.19,0]);
+      body.push([box(.18,.17,.13),side*.35,.015,0],[box(.039,.23,.045),side*.28,.19,0],
+        [box(.087,.057,.29),side*.40,-.078,0]);
+      light.push([box(.027,.024,.16),side*.441,-.058,0]);
       light.push([box(.038,.026,.044),side*.28,.314,0]);
     }
   }
@@ -235,6 +240,10 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     vertexShader: sphereVertex, fragmentShader: coreFragment,
     uniforms: { tint: {value: new THREE.Color()}, time: {value:0}, energy: {value:.5}, detail: {value:1} },
   })),'frontier',0);
+  const coreClassic = core.material;
+  const coreRadiant = new THREE.ShaderMaterial({
+    vertexShader: coreVertex, fragmentShader: plasmaFragment, uniforms: coreClassic.uniforms,
+  });
   core.scale.setScalar(1.03);
   const shells = [1.63,2.55].map((radius,index) => {
     const mesh = target(new THREE.Mesh(smoothSphere,new THREE.ShaderMaterial({
@@ -253,6 +262,32 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
   const zoneTrack = target(new THREE.LineSegments(orbitDetail(composition.zoneRadius,true,34),
     new THREE.LineBasicMaterial({ color:0x789bcc, transparent:true, opacity:.65 })), 'frontier',2);
   zoneTrack.rotation.set(...composition.orbit);
+  const orbitMetal = new THREE.MeshStandardMaterial({
+    color: art.silver, metalness: .69, roughness: .33, side: THREE.DoubleSide,
+  });
+  const orbitGold = new THREE.MeshStandardMaterial({
+    color: art.gold, metalness: .71, roughness: .29, side: THREE.DoubleSide,
+  });
+  const orbitLight = new THREE.MeshBasicMaterial({ color: art.ion, side: THREE.DoubleSide });
+  const orbitWarm = new THREE.MeshBasicMaterial({ color: art.gold, side: THREE.DoubleSide });
+  const decks = [
+    createOrbitDeck(1.79,false,orbitMetal,orbitLight),
+    createOrbitDeck(2.02,false,orbitMetal,orbitLight),
+    createOrbitDeck(composition.zoneRadius,true,orbitGold,orbitWarm),
+    createOrbitDeck(composition.zoneRadius+.17,true,orbitMetal,orbitLight),
+  ];
+  const mounting = [
+    new THREE.Euler(.53,.12,art.tilt),
+    new THREE.Euler(.37,-.39,-.91),
+    new THREE.Euler(...composition.orbit),
+    new THREE.Euler(-.12,.19,-.33),
+  ].map(euler=>new THREE.Quaternion().setFromEuler(euler));
+  const spin = new THREE.Quaternion();
+  const orbitAxis = new THREE.Vector3(0,1,0);
+  decks.forEach((deck,index)=>{
+    if (index%2===0) target(deck,'frontier',index===0 ? 1 : 2);
+    else scene.add(deck);
+  });
   const checkpoints = [];
   const r = composition.zoneRadius+.06;
   for (let i=0; i<5; i++) {
@@ -266,7 +301,12 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
   }));
   zoneTrack.add(badges);
   const dust = buildDots(150, true);
-  scene.add(dust);
+  const stars = buildDots(240, true);
+  stars.scale.setScalar(2.28);
+  stars.material.uniforms.opacity.value=.53;
+  stars.geometry.setDrawRange(0,240);
+  const sky = createSky();
+  scene.add(sky.mesh,stars,dust);
   const peers = target(buildDots(peerLimit,false),'peers');
   const glows = [];
   const makeGlow = (color,size,band) => {
@@ -280,9 +320,10 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     glows.push(glow);
     return glow;
   };
-  const coreHalo = makeGlow(0x287ce4, 7.2, .11);
-  coreHalo.position.z=-.04;
-  const coreBloom = makeGlow(0x59bcfa, 4.55, .52);
+  const coreHalo = makeCorona(unitPlane,8.3,1.14,.34);
+  const coreBloom = makeCorona(unitPlane,6.1,1.2,1);
+  glows.push(coreHalo,coreBloom);
+  scene.add(coreHalo,coreBloom);
   // The secondary bloom layer follows only emissive sources, avoiding a
   // screen-wide pass and keeping labels and dim shell detail legible.
   const kit = [false,true].map(worker => {
@@ -292,7 +333,7 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     return {low,high};
   });
   const hullMaterial = new THREE.MeshStandardMaterial({
-    color:0x4a6079, metalness:.55, roughness:.37,
+    color:0x637994, metalness:.63, roughness:.32,
   });
   const station = (kind, index, worker) => {
     const geometries = kit[Number(worker)];
@@ -310,6 +351,7 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     const hinge = spherical(azimuth+.24, height*.84 - .36, 2.74);
     const endpoint = spherical(azimuth,height,radius);
     relay.root.position.copy(endpoint);
+    relay.root.scale.setScalar(1.14);
     relay.root.rotation.set(.13,index === 0 ? -.3 : azimuth+.55,.075*(index-1));
     relay.panel.material.color.setHex(color);
     const gate = station('publication',index,false);
@@ -324,16 +366,21 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     const makePath = points => new THREE.BufferGeometry().setFromPoints(points);
     const pathMaterial=new THREE.LineBasicMaterial({color,transparent:true,opacity:.65});
     const path = new THREE.Line(makePath(link.getPoints(62)),pathMaterial);
-    const conduit = new THREE.Mesh(new THREE.TubeGeometry(link,40,.018,4,false),
-      new THREE.MeshBasicMaterial({color,transparent:true,opacity:.32,depthWrite:false,blending:THREE.AdditiveBlending}));
+    const conduit = createChannel(link,color,false);
+    const overspill = createChannel(link,color,true);
     const branch = new THREE.Line(makePath(outward.getPoints(24)),new THREE.LineBasicMaterial({color,transparent:true,opacity:.49}));
-    const halo = makeGlow(color,1.45,.24);
+    const halo = makeGlow(color,1.98,.34);
     halo.position.copy(endpoint);
-    const marker = makeGlow(color,.47,.87);
+    const marker = makeGlow(color,.69,.94);
+    const tail = makeGlow(color,.4,.63);
+    const sharePacket = makeGlow(color,.41,.70);
+    tail.visible=false;
+    sharePacket.visible=false;
     marker.visible=false;
     marker.material.uniforms.strength.value=1.22;
-    scene.add(path,branch,conduit);
-    return {relay,gate,halo,marker,path,branch,conduit,link,outward,azimuth,height,radius,elapsed:0};
+    scene.add(path,branch,conduit,overspill);
+    return {relay,gate,halo,marker,tail,sharePacket,path,branch,conduit,overspill,link,outward,
+      azimuth,height,radius,elapsed:0,shareAge:0,shareStrength:0};
   });
 
   const workers = Array.from({length:workerLimit},(_,index) => {
@@ -374,18 +421,32 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
   let verificationAge = 1;
   let phase = 'startup';
   let qualityName = 'balanced';
+  let frameScale = 1;
 
   return {
     core, lanes,
     setProfile(name) {
       qualityName=name;
-      const low=name==='low';
+      const low = name === 'low';
+      const high = name === 'high';
+      core.material = high ? coreRadiant : coreClassic;
+      sky.mesh.visible=high;
+      stars.visible=high;
+      decks.forEach((deck,index)=>{deck.visible=high || (!low && index%2===0);});
+      regionTrack.visible=low;
+      regionTrack.material.visible=low;
+      zoneTrack.material.visible=!high;
       [core,...shells].forEach(mesh=>{mesh.geometry=low ? lowSphere : name==='high' ? highSphere : smoothSphere; mesh.material.uniforms.detail.value=low ? 0 : name==='high' ? 2 : 1;});
       coreHalo.visible=!low;
       coreBloom.visible=name==='high';
       dust.visible=!low;
       dust.geometry.setDrawRange(0,name==='high'?150:62);
-      lanes.forEach(lane=>{lane.halo.visible=name==='high'; lane.branch.visible=!low; lane.conduit.visible=!low;});
+      lanes.forEach(lane=>{
+        lane.halo.visible=high;
+        lane.branch.visible=!low;
+        lane.conduit.visible=!low;
+        lane.overspill.visible=high;
+      });
       links.visible=!low;
       [...workers,...lanes.flatMap(({relay,gate})=>[relay,gate])].forEach(entry=>{
         const set=low ? entry.geometries.low : entry.geometries.high;
@@ -401,8 +462,11 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
       core.material.uniforms.tint.value.setHex(mood.tint);
       core.material.uniforms.energy.value=mood.energy;
       shells.forEach(({material})=>{material.uniforms.energy.value=mood.shell;});
-      coreHalo.material.uniforms.strength.value=mood.energy*.58;
-      coreBloom.material.uniforms.strength.value=mood.energy*.43;
+      coreHalo.material.uniforms.strength.value=mood.energy*.88;
+      coreBloom.material.uniforms.strength.value=mood.energy*.91;
+      coreBloom.material.uniforms.tint.value.setHex(mood.tint);
+      orbitLight.color.setHex(art.ion).multiplyScalar(mood.shell);
+      orbitWarm.color.setHex(art.gold).multiplyScalar(mood.shell);
       peers.geometry.setDrawRange(0,Math.max(0,Math.min(peerLimit,data?.peer_count || 0)));
       peers.visible=Boolean(data);
       peers.material.uniforms.opacity.value=stale?.44:.9;
@@ -415,22 +479,25 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
         const strength=stale ? .42 : data?.template_ready?.[index] ? 1 : .45;
         lane.path.material.opacity=.69*strength;
         lane.branch.material.opacity=.55*strength;
-        lane.conduit.material.opacity=.41*strength;
+        lane.conduit.material.uniforms.strength.value=.84*strength;
+        lane.overspill.material.uniforms.strength.value=.29*strength;
         lane.relay.panel.material.color.setHex(palette[index]).multiplyScalar(strength);
         lane.gate.panel.material.color.setHex(palette[index]).multiplyScalar(data?.publication_mode==='off' ? .27 : strength*.8);
         lane.halo.material.uniforms.strength.value=strength*.48;
       }
     },
-    setWorker(slot,lane,index,ordinal,stale) {
+    setWorker(slot,lane,index,ordinal,stale,worker,ready) {
       const entry=workers[slot];
       entry.root.visible=lane>=0;
       if (!entry.root.visible) return;
       entry.root.userData.target.index=index;
+      entry.label = { worker, ready, lane, index, stale };
       const assembly=lanes[lane];
       const row=Math.floor(ordinal/4);
       const spread=[-.27,.28,-.41,.42][ordinal%4];
       entry.root.position.copy(spherical(assembly.azimuth+spread,assembly.height+.27+(ordinal%2)*.36 + row*.31,assembly.radius+.34+(ordinal%2)*.19 + row*.28));
       entry.root.rotation.set(.18,assembly.azimuth+.35,-.11);
+      entry.root.scale.setScalar(1.13);
       entry.panel.material.color.setHex(palette[lane]).multiplyScalar(stale ? .45 : .9);
       workerPath.v0.copy(assembly.relay.root.position).y+=.05;
       workerPath.v2.copy(entry.root.position);
@@ -449,6 +516,15 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
       positions.needsUpdate=true;
       colors.needsUpdate=true;
     },
+    setFraming(mobile) {
+      frameScale=qualityName==='high' ? (mobile ? 1.16 : 1.225) : qualityName==='balanced' ? (mobile ? 1.08 : 1.14) : 1.04;
+      core.scale.setScalar(1.03*frameScale);
+      shells.forEach(mesh=>mesh.scale.setScalar(mesh.userData.shellRadius*frameScale));
+      [regionTrack,zoneTrack,...decks].forEach(mesh=>mesh.scale.setScalar(frameScale));
+    },
+    workerAnchors() {
+      return workers.filter(entry=>entry.root.visible).map(entry=>({ ...entry.label, position:entry.root.position }));
+    },
     markFrontier() {
       verificationAge=0;
       frontierPulse.visible=true;
@@ -456,28 +532,46 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
     clearTransient() {
       frontierPulse.visible=false;
       verificationAge=1;
+      for (const lane of lanes) {
+        lane.sharePacket.visible=false;
+        lane.tail.visible=false;
+      }
     },
     tick(time, delta, camera) {
       // Local atmospheric motion is independent of miner events.
       core.material.uniforms.time.value=time;
       dust.material.uniforms.time.value=time;
+      coreHalo.material.uniforms.time.value=time*.67;
+      coreBloom.material.uniforms.time.value=time;
+      decks.forEach((deck,index)=>{
+        spin.setFromAxisAngle(orbitAxis,time*[.045,-.061,-.032,.027][index]);
+        deck.quaternion.copy(mounting[index]).multiply(spin);
+      });
+      for (const lane of lanes) {
+        lane.conduit.material.uniforms.time.value=time;
+        lane.overspill.material.uniforms.time.value=time;
+      }
       glows.forEach(glow=>{if(glow.visible) glow.quaternion.copy(camera.quaternion);});
       if (frontierPulse.visible) {
         verificationAge+=delta/1.05;
         frontierPulse.visible=verificationAge<1;
-        frontierPulse.scale.setScalar(composition.zoneRadius + verificationAge*.58);
+        frontierPulse.scale.setScalar(composition.zoneRadius*frameScale + verificationAge*.58);
         frontierPulse.material.opacity=Math.max(0,(1-verificationAge)*.82);
       }
     },
     setPixelScale(dpr) {
       peers.material.uniforms.scale.value=142*dpr;
       dust.material.uniforms.scale.value=73*dpr;
+      stars.material.uniforms.scale.value=107*dpr;
     },
     get phase() {return phase;},
     get atmosphere() {return qualityName==='low' ? 0 : dust.geometry.drawRange.count;},
     get frontierPulse() {return frontierPulse.visible;},
-    disposeUnused(geometries) {
+    disposeUnused(geometries,materials) {
       for (const geometry of spare) geometries.add(geometry);
+      materials.add(coreClassic);
+      materials.add(coreRadiant);
+      sky.texture.dispose();
     },
   };
 }

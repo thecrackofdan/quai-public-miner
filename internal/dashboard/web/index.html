@@ -35,7 +35,8 @@
 
   <main id="circuit-scene" class="scene" aria-labelledby="scene-title">
     <div id="scene-frame" class="scene-frame">
-      <canvas id="scene-canvas" tabindex="0" role="img" aria-label="Selectable Prime, Region, Zone, lanes, workers, handoffs and refusals. Drag or use arrow keys to orbit, pinch or use plus and minus to zoom, use keys 1 through 3 to focus the hierarchy, Home to reset and Escape to dismiss."></canvas>
+      <canvas id="scene-canvas" tabindex="0" role="img" aria-label="Selectable Prime, Region, Zone, lanes, workers, handoffs and refusals. Drag or use arrow keys to orbit, pinch or use plus and minus to zoom, use keys 1 through 3 to focus the hierarchy, Home to reset and Escape to dismiss an inspector or leave Showcase."></canvas>
+      <div id="worker-label-layer" class="worker-label-layer" aria-hidden="true" hidden></div>
       <div class="scene-heading">
         <span class="quai-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <div><h1 id="scene-title">Quai Public Miner</h1><p>Colosseum · Zone 0,0</p></div>
@@ -62,6 +63,7 @@
         <label class="quality-label"><span class="sr-only">Rendering quality</span><select id="scene-quality"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High</option></select></label>
       </div>
 
+      <button type="button" id="showcase-exit" class="showcase-exit" hidden>Exit Showcase</button>
       <div class="lanes" aria-label="Mining lanes">
         <button type="button" class="lane sha" data-scene-kind="lane" data-scene-index="0"><i aria-hidden="true"></i><span>SHA-BCH<small id="lane-0">Awaiting telemetry</small></span></button>
         <button type="button" class="lane scrypt" data-scene-kind="lane" data-scene-index="1"><i aria-hidden="true"></i><span>Scrypt<small id="lane-1">Awaiting telemetry</small></span></button>
@@ -78,6 +80,15 @@
   <footer class="telemetry-footer">
     <div><i aria-hidden="true"></i><span id="scene-readout">Connecting to telemetry…</span></div>
     <div class="footer-actions">
+      <details id="scene-display" class="scene-display">
+        <summary>Display</summary>
+        <div class="display-actions">
+          <button type="button" id="scene-labels" aria-pressed="false">Worker labels</button>
+          <button type="button" id="scene-intro">Play cinematic entry</button>
+          <button type="button" id="scene-showcase">Enter Showcase</button>
+          <p>Plasma, rings and stars are ambient. Moving packets mark recorded share decisions and local handoffs.</p>
+        </div>
+      </details>
       <button id="scene-objects" type="button" aria-expanded="false" aria-controls="scene-targets">Objects</button>
       <button id="refresh-button" type="button">Refresh</button>
     </div>

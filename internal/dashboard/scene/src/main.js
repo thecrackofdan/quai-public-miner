@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Bundled as a classic same-origin script after the shared telemetry adapter.
-import { createSceneTelemetry, describeTarget, targetCatalog, connectedWorkers, LANES } from './model.js';
+import { createSceneTelemetry, describeTarget, targetCatalog, connectedWorkers, formatRate, LANES } from './model.js';
 import { createCircuitScene } from './scene.js';
 
 export * from './model.js';
@@ -34,15 +34,25 @@ export function initDashboardScene(root, subscribe) {
   const reset = find('scene-reset');
   const quality = find('scene-quality');
   const expand = find('scene-expand');
+  const display = find('scene-display');
+  const labelLayer = find('worker-label-layer');
+  const labelToggle = find('scene-labels');
+  const intro = find('scene-intro');
+  const showcaseButton = find('scene-showcase');
+  const exitShowcase = find('showcase-exit');
+  const labels = new Map();
+  let labelPreference = false;
+  let showcasing = false;
+  let pendingSelection = null;
   const staticTargets = [...document.querySelectorAll('[data-scene-kind]')];
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const style = getComputedStyle(document.documentElement);
   const palette = Object.fromEntries(paletteNames.map(name => [name, style.getPropertyValue(name).trim()]));
   const stops = [];
-  const listen = (target, name, listener) => {
+  const listen = (target, name, listener, options) => {
     if (!target?.addEventListener) return;
-    target.addEventListener(name, listener);
-    stops.push(() => target.removeEventListener(name, listener));
+    target.addEventListener(name, listener, options);
+    stops.push(() => target.removeEventListener(name, listener, options));
   };
   let target = null;
   let returnFocus = null;
@@ -61,8 +71,83 @@ export function initDashboardScene(root, subscribe) {
   let detailSignature = '';
   const nextTelemetry = createSceneTelemetry();
 
-  const scene = createCircuitScene({ canvas, palette, reducedMotion: reduced.matches, onSelect: setTarget });
+  const scene = createCircuitScene({
+    canvas,palette,reducedMotion:reduced.matches,onSelect:setTarget,onProject:displayLabels,
+  });
   const sceneReady = scene.ok;
+
+  function displayLabels(anchors) {
+    // Keep labels pointer-transparent. Canvas targets and the object browser
+    // provide the same data through keyboard and screen-reader controls.
+    const occupied = [];
+    const shown = new Set();
+    const narrow = window.innerWidth < 740;
+    const bounds = canvas.getBoundingClientRect();
+    const panel = inspector.hidden ? null : inspector.getBoundingClientRect();
+    const ordered = anchors.sort((a,b) => (b.index===target?.index && target?.kind==='worker')
+      - (a.index===target?.index && target?.kind==='worker') || a.depth-b.depth);
+    for (const anchor of ordered) {
+      if (occupied.length >= (narrow ? 4 : 8)) break;
+      if (anchor.x < 64 || anchor.x > canvas.clientWidth-64 || anchor.y < 90 || anchor.y > canvas.clientHeight-135) continue;
+      if (panel && bounds.left+anchor.x+62 > panel.left && bounds.left+anchor.x-62 < panel.right
+        && bounds.top+anchor.y > panel.top && bounds.top+anchor.y-46 < panel.bottom) continue;
+      if (occupied.some(([x,y])=>Math.abs(x-anchor.x)<130 && Math.abs(y-anchor.y)<47)) continue;
+      occupied.push([anchor.x,anchor.y]);
+      shown.add(anchor.index);
+      let label=labels.get(anchor.index);
+      if (!label) {
+        const card=element('div','',labelLayer);
+        card.className='worker-label';
+        label={card,name:element('strong','',card),rate:element('span','',card),readiness:element('span','',card)};
+        labels.set(anchor.index,label);
+      }
+      label.card.dataset.lane=LANES[anchor.lane].color;
+      const name=anchor.worker.name || 'Default worker';
+      const readiness=anchor.stale ? 'Stale' : anchor.ready ? 'Lane ready' : 'Lane waiting';
+      const rate=formatRate(anchor.worker.estimated_hashes_per_second);
+      if (label.name.textContent !== name) label.name.textContent=name;
+      if (label.rate.textContent !== rate) label.rate.textContent=rate;
+      if (label.readiness.textContent !== readiness) label.readiness.textContent=readiness;
+      label.card.style.transform=`translate(${Math.round(anchor.x)}px,${Math.round(anchor.y)}px) translate(-50%,-100%)`;
+      label.card.hidden=false;
+    }
+    for (const [index,label] of labels) {
+      if (!shown.has(index)) {
+        label.card.remove();
+        labels.delete(index);
+      }
+    }
+  }
+
+  function applyLabels() {
+    const enabled=labelPreference && !flat && !unavailable && !showcasing;
+    labelLayer.hidden=!enabled;
+    pressed(labelToggle,labelPreference);
+    scene.setWorkerLabels?.(enabled);
+  }
+
+  function setShowcase(enabled) {
+    showcasing=enabled && !flat && !unavailable;
+    document.body.classList.toggle('showcase-active',showcasing);
+    root.classList.toggle('scene-showcase',showcasing);
+    exitShowcase.hidden=!showcasing;
+    scene.setShowcase?.(showcasing);
+    if (showcasing) {
+      document.querySelector('.scene-controls').inert=true;
+      document.querySelector('.hierarchy').inert=true;
+      document.querySelector('.lanes').inert=true;
+      display.open=false;
+      showBrowser(false);
+      clearSelection();
+      exitShowcase.focus({preventScroll:true});
+    } else {
+      document.querySelector('.scene-controls').inert=false;
+      document.querySelector('.hierarchy').inert=false;
+      document.querySelector('.lanes').inert=false;
+    }
+    applyLabels();
+    resize();
+  }
 
   function syncVisibility() {
     if (sceneReady && !unavailable) scene.setVisible(!flat && visible && document.visibilityState !== 'hidden');
@@ -84,6 +169,7 @@ export function initDashboardScene(root, subscribe) {
   function applyMode(enable2D, lost = false) {
     unavailable = unavailable || lost;
     flat = enable2D || unavailable;
+    if (flat && showcasing) setShowcase(false);
     canvas.hidden = flat;
     frame.classList.toggle('scene-flat', flat);
     mode.textContent = flat ? '3D view' : '2D view';
@@ -91,6 +177,8 @@ export function initDashboardScene(root, subscribe) {
     for (const control of [motion, rotate, reset, quality.parentElement]) control.hidden = flat;
     expand.hidden = !root.requestFullscreen;
     objects.hidden = flat;
+    display.hidden = flat;
+    applyLabels();
     showBrowser(browserOpen);
     syncVisibility();
     resize();
@@ -104,6 +192,8 @@ export function initDashboardScene(root, subscribe) {
     pressed(motion, motionAllowed);
     pressed(rotate, rotation && motionAllowed);
     rotate.disabled = !motionAllowed;
+    motion.disabled = reduced.matches;
+    intro.disabled = !motionAllowed;
   }
 
   function addTarget(parent, item) {
@@ -166,6 +256,7 @@ export function initDashboardScene(root, subscribe) {
   }
 
   function setTarget(next) {
+    if (showcasing && next) setShowcase(false);
     target = next;
     renderInspector();
   }
@@ -194,6 +285,20 @@ export function initDashboardScene(root, subscribe) {
   listen(relatedRoot, 'click', targetClick);
   listen(dismiss, 'click', () => clearSelection(true));
   listen(objects, 'click', () => showBrowser(!browserOpen));
+  listen(labelToggle, 'click', () => { labelPreference=!labelPreference; applyLabels(); });
+  listen(intro, 'click', () => { display.open=false; canvas.focus({preventScroll:true}); scene.playIntro(); });
+  listen(showcaseButton, 'click', () => setShowcase(true));
+  listen(exitShowcase, 'click', () => {
+    setShowcase(false);
+    display.querySelector('summary').focus({preventScroll:true});
+  });
+  listen(document, 'keydown', event => {
+    if (event.key === 'Escape' && showcasing) {
+      event.preventDefault();
+      event.stopPropagation();
+      exitShowcase.click();
+    }
+  }, true);
   listen(mode, 'click', () => applyMode(!flat));
   listen(motion, 'click', () => { motionAllowed = !motionAllowed; applyMotion(); });
   listen(rotate, 'click', () => { rotation = !rotation; applyMotion(); });
@@ -234,21 +339,25 @@ export function initDashboardScene(root, subscribe) {
     const status = document.getElementById('mining-status').textContent;
     readout.textContent = stale
       ? `${status}${data && receivedAt ? ' · Last sample ' + new Date(receivedAt).toLocaleTimeString() : ''}`
-      : 'Live telemetry · Share decisions and local handoffs';
+      : 'Live telemetry · Pulses show recorded activity';
     if (target && previousData && data) {
       const old = target.kind === 'worker' ? previousData.workers?.[target.index] : target.kind === 'ledger' ? previousData.activity?.[target.index] : null;
       if (old) {
         const next = target.kind === 'worker'
           ? data.workers?.findIndex(worker => worker.name === old.name && worker.algorithm === old.algorithm && worker.payout_address === old.payout_address)
           : data.activity?.findIndex(row => row.workshare === old.workshare && row.proof === old.proof);
-        if (next !== target.index) select(next >= 0 ? { ...target, index: next } : null);
+        if (next !== target.index) pendingSelection = next >= 0 ? { ...target, index: next } : false;
       }
     }
     const changes = nextTelemetry(payload);
     if (sceneReady && !unavailable && (previousData !== data || state !== previousState)) {
       scene.renderState(data, { stale });
-      scene.pulse(changes.delta);
+      scene.pulse(changes.delta,changes.acceptedByLane);
       scene.handoff(changes.handoffs);
+    }
+    if (pendingSelection !== null) {
+      select(pendingSelection || null);
+      pendingSelection=null;
     }
     if (!browser.hidden) renderBrowser();
     renderInspector();
@@ -273,6 +382,8 @@ export function initDashboardScene(root, subscribe) {
     stops.splice(0).forEach(stop => stop());
     browser.replaceChildren();
     relatedRoot.replaceChildren();
+    labelLayer.replaceChildren();
+    labels.clear();
     scene.destroy?.();
   }
   listen(window, 'pagehide', event => { if (!event.persisted) destroy(); });

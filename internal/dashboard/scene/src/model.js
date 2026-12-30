@@ -91,8 +91,14 @@ export function createSceneTelemetry() {
     const handoffs = sameProcess
       ? [...new Set([...published].filter(([identity]) => !previous.published.has(identity)).map(([, lane]) => lane))]
       : [];
-    previous = { pid: data.process_id, uptime: data.uptime_seconds, totals, published };
-    return { delta: sameProcess ? delta : null, handoffs };
+    const laneCounts = LANES.map(lane => safeNumber(data.totals?.[lane.stats]?.accepted));
+    const acceptedByLane = sameProcess && delta?.accepted
+      ? laneCounts.flatMap((count,index) => {
+        const increase = Math.min(count-previous.laneCounts[index],PULSE_LIMIT);
+        return increase > 0 ? [{ index, increase }] : [];
+      }) : [];
+    previous = { pid: data.process_id, uptime: data.uptime_seconds, totals, published, laneCounts };
+    return { delta: sameProcess ? delta : null, handoffs, ...(acceptedByLane.length && { acceptedByLane }) };
   };
 }
 
