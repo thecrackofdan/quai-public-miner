@@ -1,257 +1,287 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Interactive 3D operations deck. Bundled by esbuild into ../web/scene.js as
-// a classic same-origin IIFE. Rebuild: npm ci && npm run build.
-
-import {
-  createPulseEngine, formatSceneReadout, describeTarget, targetCatalog, zoneTarget,
-} from './model.js';
+// Bundled as a classic same-origin script after the shared telemetry adapter.
+import { createSceneTelemetry, describeTarget, targetCatalog, connectedWorkers, LANES } from './model.js';
 import { createCircuitScene } from './scene.js';
 
 export * from './model.js';
 export { createCircuitScene, clampDpr, defaultMotionEnabled, parseCssColor } from './scene.js';
 
-const THEME_VARS = ['--accent', '--line-strong', '--muted', '--mint', '--warn', '--subtle', '--series-sha', '--series-scrypt', '--series-kawpow'];
-const sectionNames = {
-  overview: 'verified frontier', circuit: 'live circuit', 'workers-panel': 'fleet',
-  'publication-panel': 'workshare handoff', 'activity-panel': 'workshare ledger',
-  rejections: 'refusal diagnostics', 'sha-chart': 'SHA-BCH signal',
-  'scrypt-chart': 'Scrypt signal', 'kawpow-chart': 'KawPoW signal',
-  'shares-chart': 'share-decision signal', 'memory-chart': 'memory signal',
-};
-
-function readPalette() {
-  const style = getComputedStyle(document.documentElement);
-  const palette = {};
-  for (const name of THEME_VARS) palette[name] = style.getPropertyValue(name).trim();
-  return palette;
-}
-
-const textElement = (tag, value, parent) => {
+const paletteNames = ['--accent', '--line-strong', '--muted', '--mint', '--warn', '--subtle', '--series-sha', '--series-scrypt', '--series-kawpow'];
+const pressed = (element, on) => element.setAttribute('aria-pressed', String(on));
+const fromButton = element => ({ kind: element.dataset.sceneKind, index: Number(element.dataset.sceneIndex) });
+const element = (tag, text, parent) => {
   const node = document.createElement(tag);
-  node.textContent = value;
-  if (parent) parent.append(node);
+  node.textContent = text;
+  parent.append(node);
   return node;
 };
 
-export function initDashboardScene(root) {
-  const {
-    canvas, frame, figure, readout, motionButton, resetButton, modeButton,
-    expandButton, inspectorTitle, inspectorDetails, openButton, targetsRoot,
-    zoneButtons = [], subscribe,
-  } = root;
-  const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let currentData = null;
-  let currentState = 'waiting';
-  let currentTarget = null;
-  let inViewport = true;
-  let fallback = false;
-  let mode3d = true;
-  let scene;
-  const listenerCleanups = [];
-  const listen = (target, type, listener, options) => {
+export function initDashboardScene(root, subscribe) {
+  const find = id => document.getElementById(id);
+  const canvas = find('scene-canvas');
+  const frame = find('scene-frame');
+  const readout = find('scene-readout');
+  const inspector = find('scene-inspector');
+  const inspectorTitle = find('scene-inspector-title');
+  const inspectorDetails = find('scene-inspector-details');
+  const relatedRoot = find('scene-related');
+  const dismiss = find('scene-dismiss');
+  const browser = find('scene-targets');
+  const objects = find('scene-objects');
+  const mode = find('scene-mode');
+  const motion = find('scene-motion');
+  const rotate = find('scene-rotate');
+  const reset = find('scene-reset');
+  const quality = find('scene-quality');
+  const expand = find('scene-expand');
+  const staticTargets = [...document.querySelectorAll('[data-scene-kind]')];
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const style = getComputedStyle(document.documentElement);
+  const palette = Object.fromEntries(paletteNames.map(name => [name, style.getPropertyValue(name).trim()]));
+  const stops = [];
+  const listen = (target, name, listener) => {
     if (!target?.addEventListener) return;
-    target.addEventListener(type, listener, options);
-    listenerCleanups.push(() => target.removeEventListener(type, listener, options));
+    target.addEventListener(name, listener);
+    stops.push(() => target.removeEventListener(name, listener));
   };
+  let target = null;
+  let returnFocus = null;
+  let data = null;
+  let state = 'waiting';
+  let receivedAt = null;
+  let visible = true;
+  let flat = false;
+  let unavailable = false;
+  let motionAllowed = !reduced.matches;
+  let rotation = false;
+  let destroyed = false;
+  let browserOpen = false;
+  let browserSignature = '';
+  let relatedSignature = '';
+  let detailSignature = '';
+  const nextTelemetry = createSceneTelemetry();
 
-  const renderInspector = () => {
-    const description = describeTarget(currentData, currentTarget, currentState);
+  const scene = createCircuitScene({ canvas, palette, reducedMotion: reduced.matches, onSelect: setTarget });
+  const sceneReady = scene.ok;
+
+  function syncVisibility() {
+    if (sceneReady && !unavailable) scene.setVisible(!flat && visible && document.visibilityState !== 'hidden');
+  }
+
+  function resize() {
+    if (!sceneReady || unavailable || flat) return;
+    const rect = frame.getBoundingClientRect();
+    scene.resize(rect.width, rect.height, window.devicePixelRatio, window.matchMedia('(max-width: 740px)').matches);
+  }
+
+  function showBrowser(open) {
+    browserOpen = open;
+    browser.hidden = !(open || flat);
+    objects.setAttribute('aria-expanded', String(!browser.hidden));
+    if (!browser.hidden) renderBrowser();
+  }
+
+  function applyMode(enable2D, lost = false) {
+    unavailable = unavailable || lost;
+    flat = enable2D || unavailable;
+    canvas.hidden = flat;
+    frame.classList.toggle('scene-flat', flat);
+    mode.textContent = flat ? '3D view' : '2D view';
+    mode.hidden = unavailable;
+    for (const control of [motion, rotate, reset, quality.parentElement]) control.hidden = flat;
+    expand.hidden = !root.requestFullscreen;
+    objects.hidden = flat;
+    showBrowser(browserOpen);
+    syncVisibility();
+    resize();
+  }
+
+  function applyMotion() {
+    if (sceneReady && !unavailable) {
+      scene.setMotion(motionAllowed);
+      scene.setRotation(rotation && motionAllowed);
+    }
+    pressed(motion, motionAllowed);
+    pressed(rotate, rotation && motionAllowed);
+    rotate.disabled = !motionAllowed;
+  }
+
+  function addTarget(parent, item) {
+    const button = element('button', item.label, parent);
+    button.type = 'button';
+    button.dataset.sceneKind = item.kind;
+    button.dataset.sceneIndex = item.index;
+  }
+
+  function browserTargets() {
+    const targets = targetCatalog(data).filter(item => item.kind !== 'worker');
+    return targets.concat(connectedWorkers(data).map(({ worker, index }) => ({
+      kind: 'worker', index, label: `${worker.name || 'Default worker'} · ${LANES.find(lane => lane.stats === worker.algorithm)?.name || worker.algorithm}`,
+    })));
+  }
+
+  function renderBrowser() {
+    const targets = browserTargets();
+    const signature = JSON.stringify(targets);
+    if (signature === browserSignature) return;
+    browserSignature = signature;
+    const focused = browser.contains(document.activeElement) ? fromButton(document.activeElement) : null;
+    browser.replaceChildren();
+    for (const item of targets) addTarget(browser, item);
+    if (focused) browser.querySelector(`[data-scene-kind="${focused.kind}"][data-scene-index="${focused.index}"]`)?.focus();
+  }
+
+  function renderInspector() {
+    inspector.hidden = !target;
+    staticTargets.forEach(button => {
+      const own = fromButton(button);
+      pressed(button, target?.kind === own.kind && target.index === own.index);
+    });
+    if (!target) return;
+
+    const description = describeTarget(data, target, state);
     inspectorTitle.textContent = description.title;
-    inspectorDetails.replaceChildren();
-    for (const row of description.details) {
-      const group = textElement('div', '', inspectorDetails);
-      textElement('dt', row.label, group);
-      textElement('dd', row.value, group);
+    const signature = JSON.stringify(description.details);
+    if (signature !== detailSignature) {
+      detailSignature = signature;
+      inspectorDetails.replaceChildren();
+      for (const field of description.details) {
+        const wrapper = element('div', '', inspectorDetails);
+        element('dt', field.label, wrapper);
+        element('dd', field.value, wrapper);
+      }
     }
-    openButton.hidden = !description.section;
-    openButton.textContent = description.section ? `Open ${sectionNames[description.section] || 'details'}` : 'Open details';
-    openButton.dataset.targetSection = description.section || '';
-    openButton.dataset.targetQuery = description.query || '';
-    const selectedZone = currentTarget?.kind === 'frontier' ? 'frontier' : currentTarget?.kind === 'worker' ? 'fleet'
-      : currentTarget?.kind === 'signal' ? 'signals' : currentTarget?.kind === 'publication' ? 'handoff'
-        : currentTarget?.kind === 'ledger' ? 'ledger' : currentTarget?.kind === 'refusal' ? 'refusals'
-          : currentTarget?.kind === 'lane' ? 'lanes' : currentTarget?.kind === 'peers' ? 'peers' : '';
-    zoneButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.sceneZone === selectedZone)));
-  };
-
-  scene = createCircuitScene({
-    canvas, palette: readPalette(), reducedMotion: reducedQuery.matches,
-    onSelect(target) { currentTarget = target; renderInspector(); },
-  });
-
-  const updateVisibility = () => {
-    if (scene.ok) scene.setVisible(mode3d && inViewport && !fallback && document.visibilityState !== 'hidden');
-  };
-  const enterFallback = () => {
-    fallback = true;
-    canvas.hidden = true;
-    frame.classList.add('scene-flat');
-    motionButton.hidden = true;
-    resetButton.hidden = true;
-    modeButton.hidden = true;
-    if (expandButton) expandButton.hidden = true;
-    updateVisibility();
-  };
-
-  let motionPaused = reducedQuery.matches;
-  let manualMotion = false;
-  const applyMotion = () => {
-    const enabled = scene.ok && mode3d && !motionPaused;
-    if (scene.ok) scene.setMotion(enabled);
-    motionButton.textContent = motionPaused ? 'Resume motion' : 'Pause motion';
-    motionButton.setAttribute('aria-pressed', String(motionPaused));
-  };
-
-  const selectTarget = target => {
-    currentTarget = target;
-    if (scene.ok) scene.select(target);
-    else renderInspector();
-  };
-  zoneButtons.forEach(button => listen(button, 'click', () => selectTarget(zoneTarget(currentData, button.dataset.sceneZone))));
-
-  let targetSignature = '';
-  const updateTargetBrowser = () => {
-    const catalog = targetCatalog(currentData);
-    const signature = JSON.stringify(catalog);
-    if (signature === targetSignature) return;
-    targetSignature = signature;
-    targetsRoot.replaceChildren();
-    for (const target of catalog) {
-      const button = textElement('button', target.label, targetsRoot);
-      button.type = 'button';
-      button.dataset.sceneKind = target.kind;
-      button.dataset.sceneIndex = String(target.index);
-      button.addEventListener('click', () => selectTarget({ kind: target.kind, index: target.index }));
-    }
-  };
-
-  listen(openButton, 'click', () => {
-    const section = openButton.dataset.targetSection;
-    if (!section) return;
-    if (openButton.dataset.targetQuery) {
-      const search = document.getElementById('activity-search');
-      search.value = openButton.dataset.targetQuery;
-      search.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    document.getElementById(section)?.scrollIntoView({ behavior: reducedQuery.matches ? 'auto' : 'smooth', block: 'start' });
-  });
-
-  listen(motionButton, 'click', () => {
-    manualMotion = true;
-    motionPaused = !motionPaused;
-    applyMotion();
-  });
-  listen(resetButton, 'click', () => scene.ok && scene.resetCamera());
-  listen(modeButton, 'click', () => {
-    mode3d = !mode3d;
-    canvas.hidden = !mode3d;
-    frame.classList.toggle('scene-flat', !mode3d);
-    motionButton.hidden = !mode3d;
-    resetButton.hidden = !mode3d;
-    modeButton.textContent = mode3d ? 'Show 2D' : 'Show 3D';
-    modeButton.setAttribute('aria-pressed', String(mode3d));
-    applyMotion();
-    updateVisibility();
-    if (mode3d) resizeScene();
-  });
-
-  if (expandButton && figure) {
-    if (!figure.requestFullscreen) expandButton.hidden = true;
-    else {
-      listen(expandButton, 'click', async () => {
-        try {
-          if (document.fullscreenElement) await document.exitFullscreen();
-          else await figure.requestFullscreen();
-        } catch {
-          // Fullscreen can be refused by browser policy; the normal scene remains usable.
-          expandButton.textContent = 'Fullscreen unavailable';
-          expandButton.disabled = true;
-        }
-      });
-      listen(document, 'fullscreenchange', () => {
-        const expanded = document.fullscreenElement === figure;
-        expandButton.textContent = expanded ? 'Exit full screen' : 'Full screen';
-        expandButton.setAttribute('aria-pressed', String(expanded));
-        resizeScene();
-      });
+    const related = target.kind === 'lane' ? [
+      { kind: 'publication', index: target.index, label: 'Inspect recorded handoffs' },
+      ...connectedWorkers(data).filter(({ worker }) => worker.algorithm === LANES[target.index]?.stats)
+        .map(({ worker, index }) => ({ kind: 'worker', index, label: worker.name || 'Default worker' })),
+    ] : target.kind === 'publication' ? targetCatalog(data).filter(item => item.kind === 'ledger' && data?.activity?.[item.index]?.algorithm === LANES[target.index]?.wire)
+      : [];
+    const nextRelatedSignature = JSON.stringify(related);
+    if (nextRelatedSignature !== relatedSignature) {
+      relatedSignature = nextRelatedSignature;
+      relatedRoot.replaceChildren();
+      for (const item of related) addTarget(relatedRoot, item);
     }
   }
 
-  const resizeScene = () => {
-    if (!scene.ok) return;
-    const rect = frame.getBoundingClientRect();
-    scene.resize(rect.width, rect.height, window.devicePixelRatio || 1, window.matchMedia('(max-width: 520px)').matches);
-  };
-
-  const pulseEngine = createPulseEngine();
-  const onData = payload => {
-    currentData = payload?.data || null;
-    currentState = payload?.state || 'waiting';
-    const delta = currentData?.totals ? pulseEngine.update(currentData.totals) : null;
-    if (scene.ok) {
-      scene.renderState(currentData, { stale: Boolean(currentData) && currentState !== 'online' });
-      if (delta) scene.pulse(delta);
-    }
-    readout.textContent = formatSceneReadout(currentData, currentState);
-    updateTargetBrowser();
+  function setTarget(next) {
+    target = next;
     renderInspector();
-  };
+  }
 
-  if (!scene.ok) enterFallback();
-  const unsubscribe = subscribe ? subscribe(onData) : null;
-  if (!subscribe) onData(null);
+  function select(next, trigger = null) {
+    if (trigger && !inspector.contains(trigger)) returnFocus = trigger;
+    if (sceneReady && !unavailable && !flat) scene.select(next);
+    else setTarget(next);
+  }
 
-  const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(resizeScene) : null;
-  resizeObserver?.observe(frame);
-  const intersectionObserver = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-    inViewport = entries.some(entry => entry.isIntersecting);
-    updateVisibility();
-  }) : null;
-  intersectionObserver?.observe(frame);
-  listen(document, 'visibilitychange', updateVisibility);
-  const themeObserver = new MutationObserver(() => scene.ok && scene.applyPalette(readPalette()));
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  listen(window, 'resize', resizeScene);
-  listen(canvas, 'webglcontextlost', event => { event.preventDefault(); enterFallback(); });
-  listen(reducedQuery, 'change', event => {
-    if (!manualMotion) { motionPaused = event.matches; applyMotion(); }
+  function clearSelection(restoreFocus = false) {
+    select(null);
+    if (restoreFocus && returnFocus?.isConnected) returnFocus.focus();
+  }
+
+  function targetClick(event) {
+    const button = event.target.closest('button[data-scene-kind]');
+    if (!button) return;
+    select(fromButton(button), button);
+    if (browser.contains(button)) showBrowser(false);
+    dismiss.focus({ preventScroll: true });
+  }
+
+  staticTargets.forEach(button => listen(button, 'click', targetClick));
+  listen(browser, 'click', targetClick);
+  listen(relatedRoot, 'click', targetClick);
+  listen(dismiss, 'click', () => clearSelection(true));
+  listen(objects, 'click', () => showBrowser(!browserOpen));
+  listen(mode, 'click', () => applyMode(!flat));
+  listen(motion, 'click', () => { motionAllowed = !motionAllowed; applyMotion(); });
+  listen(rotate, 'click', () => { rotation = !rotation; applyMotion(); });
+  listen(reset, 'click', () => { clearSelection(); scene.resetCamera(); });
+  listen(quality, 'change', () => { scene.setQuality(quality.value); resize(); });
+  listen(reduced, 'change', event => { motionAllowed = !event.matches; applyMotion(); });
+  listen(window, 'resize', resize);
+  listen(document, 'visibilitychange', syncVisibility);
+  listen(canvas, 'webglcontextlost', event => { event.preventDefault(); scene.destroy(); applyMode(true, true); });
+  listen(document, 'keydown', event => {
+    if (event.key !== 'Escape' || event.target === canvas) return;
+    if (target) clearSelection(true);
+    else if (!flat && browserOpen) { showBrowser(false); objects.focus(); }
+  });
+  listen(expand, 'click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await root.requestFullscreen();
+    } catch {
+      expand.disabled = true;
+      expand.title = 'Full screen unavailable';
+    }
+  });
+  listen(document, 'fullscreenchange', () => {
+    const full = document.fullscreenElement === root;
+    pressed(expand, full);
+    expand.title = full ? 'Exit full screen' : 'Full screen';
+    resize();
   });
 
+  function update(payload) {
+    const previousData = data;
+    const previousState = state;
+    data = payload?.data || null;
+    state = payload?.state || 'waiting';
+    receivedAt = payload?.receivedAt;
+    const stale = state !== 'online' || ['shutdown', 'shutting_down'].includes(data?.status);
+    const status = document.getElementById('mining-status').textContent;
+    readout.textContent = stale
+      ? `${status}${data && receivedAt ? ' · Last sample ' + new Date(receivedAt).toLocaleTimeString() : ''}`
+      : 'Live telemetry · Share decisions and local handoffs';
+    if (target && previousData && data) {
+      const old = target.kind === 'worker' ? previousData.workers?.[target.index] : target.kind === 'ledger' ? previousData.activity?.[target.index] : null;
+      if (old) {
+        const next = target.kind === 'worker'
+          ? data.workers?.findIndex(worker => worker.name === old.name && worker.algorithm === old.algorithm && worker.payout_address === old.payout_address)
+          : data.activity?.findIndex(row => row.workshare === old.workshare && row.proof === old.proof);
+        if (next !== target.index) select(next >= 0 ? { ...target, index: next } : null);
+      }
+    }
+    const changes = nextTelemetry(payload);
+    if (sceneReady && !unavailable && (previousData !== data || state !== previousState)) {
+      scene.renderState(data, { stale });
+      scene.pulse(changes.delta);
+      scene.handoff(changes.handoffs);
+    }
+    if (!browser.hidden) renderBrowser();
+    renderInspector();
+  }
+
+  const unsubscribe = subscribe?.(update);
+  if (!subscribe) update(null);
+  const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+  sizeObserver?.observe(frame);
+  const intersection = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    visible = entries.some(entry => entry.isIntersecting);
+    syncVisibility();
+  }) : null;
+  intersection?.observe(frame);
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    unsubscribe?.();
+    sizeObserver?.disconnect();
+    intersection?.disconnect();
+    stops.splice(0).forEach(stop => stop());
+    browser.replaceChildren();
+    relatedRoot.replaceChildren();
+    scene.destroy?.();
+  }
+  listen(window, 'pagehide', event => { if (!event.persisted) destroy(); });
+  applyMode(!sceneReady, !sceneReady);
   applyMotion();
-  resizeScene();
-  renderInspector();
-  return {
-    scene, onData, selectTarget,
-    destroy() {
-      unsubscribe?.();
-      resizeObserver?.disconnect();
-      intersectionObserver?.disconnect();
-      themeObserver.disconnect();
-      listenerCleanups.splice(0).forEach(cleanup => cleanup());
-      targetsRoot.replaceChildren();
-      scene.destroy?.();
-    },
-  };
+  return { scene, destroy };
 }
 
-if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-  const canvas = document.getElementById('scene-canvas');
-  if (canvas) {
-    window.QuaiDashboardScene = initDashboardScene({
-      canvas,
-      frame: document.getElementById('scene-frame'),
-      figure: document.getElementById('circuit-scene'),
-      readout: document.getElementById('scene-readout'),
-      motionButton: document.getElementById('scene-motion'),
-      resetButton: document.getElementById('scene-reset'),
-      modeButton: document.getElementById('scene-mode'),
-      expandButton: document.getElementById('scene-expand'),
-      inspectorTitle: document.getElementById('scene-inspector-title'),
-      inspectorDetails: document.getElementById('scene-inspector-details'),
-      openButton: document.getElementById('scene-open'),
-      targetsRoot: document.getElementById('scene-targets'),
-      zoneButtons: Array.from(document.querySelectorAll('[data-scene-zone]')),
-      subscribe: window.QuaiDashboard?.subscribe,
-    });
-  }
+if (typeof document !== 'undefined') {
+  const root = document.getElementById('circuit-scene');
+  if (root) window.QuaiDashboardScene = initDashboardScene(root, window.QuaiDashboard?.subscribe);
 }

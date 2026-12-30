@@ -1,4 +1,4 @@
-# Dashboard preview
+# Historical beta.2 dashboard previews
 Captured locally from embedded dashboard assets using fabricated telemetry.
 The visible worker labels, addresses, metrics and frontier are synthetic,
 not hardware qualification evidence.

@@ -1,192 +1,86 @@
-<!DOCTYPE html>
-<!-- SPDX-License-Identifier: GPL-3.0-only -->
-<html lang="en" data-theme="intelligence">
+<!doctype html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#050810">
-  <title>Quai Public Miner · Command</title>
+  <meta name="theme-color" content="#080e18">
+  <title>Quai Public Miner</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/scene.js" defer></script>
 </head>
 <body data-telemetry="waiting">
-  <a class="skip-link" href="#overview">Skip to mining status</a>
-  <header class="command-bar">
-    <a class="brand" href="#overview" aria-label="Quai Public Miner overview"><span class="brand-mark" aria-hidden="true">Q</span><span>PUBLIC MINER<small>NODE-FREE / COL 0,0</small></span></a>
-    <nav class="section-nav" aria-label="Dashboard sections">
-      <a href="#overview" class="active" aria-current="location"><span>00</span>Status</a>
-      <a href="#circuit"><span>01</span>Circuit</a>
-      <a href="#workers-panel"><span>02</span>Fleet</a>
-      <a href="#trends"><span>03</span>Signals</a>
-      <a href="#publication-panel"><span>04</span>Handoff</a>
-      <a href="#activity-panel"><span>05</span>Ledger</a>
-    </nav>
-    <div class="command-actions">
-      <div class="theme-switch" role="group" aria-label="Dashboard color theme">
-        <button type="button" data-theme-choice="intelligence" aria-pressed="true" aria-label="Intelligence dark theme">INTEL</button>
-        <button type="button" data-theme-choice="tactical" aria-pressed="false" aria-label="Tactical dark theme">TAC</button>
-        <button type="button" data-theme-choice="daylight" aria-pressed="false" aria-label="Daylight theme">DAY</button>
-      </div>
-      <div class="clock"><span class="live-dot" aria-hidden="true"></span><span id="clock">--:--:--</span><small>LOCAL</small></div>
-      <button class="refresh-control" id="refresh-button" type="button">Refresh</button>
+  <header class="telemetry-bar" aria-label="Mining telemetry">
+    <button type="button" class="datum datum-button" data-scene-kind="refusal" data-scene-index="-1" aria-label="Gross rejection breakdown">
+      <span class="label">Gross rejection</span>
+      <strong id="gross-rate">—</strong>
+      <small id="gross-count">— rejected / submitted</small>
+    </button>
+    <button type="button" class="datum datum-button" data-scene-kind="peers" data-scene-index="0" aria-label="Native P2P peer count">
+      <span class="label">Native P2P peers</span>
+      <strong id="telemetry-peers">—</strong>
+      <small>Connected</small>
+    </button>
+    <div class="datum">
+      <span class="label">Process runtime</span>
+      <strong id="telemetry-runtime">—</strong>
+      <small id="runtime-state">Awaiting telemetry</small>
+    </div>
+    <div class="datum status-datum">
+      <span class="label">Mining / publication</span>
+      <strong class="mining-state" data-tone="waiting"><i aria-hidden="true"></i><span id="mining-status" role="status">Startup</span></strong>
+      <small id="publication-state">Publication awaiting telemetry</small>
     </div>
   </header>
 
-  <main>
-    <section id="overview" class="hero" aria-labelledby="miner-title">
-      <div class="hero-primary">
-        <p class="coordinate">QPM / OPERATIONS / <span id="version">CONNECTING</span></p>
-        <h1 id="miner-title">PUBLIC<br><span>MINER</span></h1>
-        <p class="hero-description">Independent Prime, Region and Zone verification. Native public workshares. No full node, external RPC or external Stratum provider.</p>
+  <main id="circuit-scene" class="scene" aria-labelledby="scene-title">
+    <div id="scene-frame" class="scene-frame">
+      <canvas id="scene-canvas" tabindex="0" role="img" aria-label="Selectable Prime, Region, Zone, lanes, workers, handoffs and refusals. Drag or use arrow keys to orbit, pinch or use plus and minus to zoom, use keys 1 through 3 to focus the hierarchy, Home to reset and Escape to dismiss."></canvas>
+      <div class="scene-heading">
+        <span class="quai-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div><h1 id="scene-title">Quai Public Miner</h1><p>Colosseum · Zone 0,0</p></div>
       </div>
-      <div class="readiness-console">
-        <div class="connection-state"><span id="connection-label">Awaiting telemetry</span><span class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
-        <p class="console-label">LOCAL MINING STATE</p>
-        <div class="status waiting" id="status" role="status">Connecting</div>
-        <strong id="mode-badge" class="mode-badge">Publication —</strong>
-        <p id="updated">No successful refresh yet</p>
-        <div class="frontier-readout" aria-label="Verified frontier">
-          <div><label for="prime">Prime</label><strong id="prime">—</strong></div>
-          <div><label for="region">Region</label><strong id="region">—</strong></div>
-          <div><label for="zone">Zone 0,0</label><strong id="zone">—</strong></div>
-        </div>
-        <p id="frontier-status">Waiting for verified evidence</p>
-      </div>
-      <div class="hero-metrics" aria-label="Mining and process counters">
-        <div class="hero-metric accepted-metric"><label for="accepted">Accepted shares</label><strong class="positive" id="accepted">—</strong><p>Credited by the local issuance guard</p></div>
-        <div class="hero-metric rejection-metric"><label for="rejection-rate">Share rejection</label><strong id="rejection-rate">—</strong><p>Rejected <span id="rejected">—</span> / Submitted <span id="submitted">—</span></p></div>
-        <div class="hero-metric"><label for="peer-count">Public peers</label><strong id="peer-count">—</strong><p>Native stock P2P connections</p></div>
-        <div class="hero-metric"><label for="rss">Resident memory</label><strong id="rss">—</strong><p><span id="cpu">—</span> CPU · one core</p></div>
-      </div>
-    </section>
 
-    <div class="analysis-grid">
-      <section id="circuit" class="panel circuit-panel" aria-labelledby="circuit-title">
-        <div class="section-head">
-          <div><p class="section-index">01 / LIVE CIRCUIT</p><h2 id="circuit-title">Evidence to publication</h2></div>
-          <p>Five-second immutable process snapshot</p>
-        </div>
-        <figure class="circuit-scene" id="circuit-scene">
-          <div class="scene-frame" id="scene-frame">
-            <canvas id="scene-canvas" tabindex="0" role="img" aria-label="Interactive three-dimensional operations deck. Select frontier shells, peers, lanes, workers, signals, publication gates, ledger blocks and refusal bars. Drag to orbit, pinch or use plus and minus to zoom, arrow keys to orbit, Enter to inspect, Home to reset and Escape to clear selection." aria-describedby="scene-readout"></canvas>
-            <div class="scene-zone-nav" role="group" aria-label="3D data zones">
-              <button type="button" data-scene-zone="frontier" aria-pressed="false">Frontier</button>
-              <button type="button" data-scene-zone="peers" aria-pressed="false">Peers</button>
-              <button type="button" data-scene-zone="lanes" aria-pressed="false">Lanes</button>
-              <button type="button" data-scene-zone="fleet" aria-pressed="false">Fleet</button>
-              <button type="button" data-scene-zone="signals" aria-pressed="false">Signals</button>
-              <button type="button" data-scene-zone="handoff" aria-pressed="false">Handoff</button>
-              <button type="button" data-scene-zone="ledger" aria-pressed="false">Ledger</button>
-              <button type="button" data-scene-zone="refusals" aria-pressed="false">Refusals</button>
-            </div>
-            <div class="scene-controls" role="group" aria-label="3D scene controls">
-              <button type="button" id="scene-motion" aria-pressed="false">Pause motion</button>
-              <button type="button" id="scene-reset">Reset camera</button>
-              <button type="button" id="scene-mode" aria-pressed="true">Show 2D</button>
-              <button type="button" id="scene-expand" aria-pressed="false">Full screen</button>
-            </div>
-          </div>
-          <section class="scene-inspector" aria-labelledby="scene-inspector-title">
-            <div><p class="section-index">SCENE INSPECTOR</p><h3 id="scene-inspector-title">Interactive operations deck</h3></div>
-            <dl id="scene-inspector-details"></dl>
-            <button type="button" id="scene-open" class="secondary-control" hidden>Open details</button>
-          </section>
-          <details class="scene-target-browser">
-            <summary>Browse every 3D object by keyboard</summary>
-            <p>Direct equivalents for canvas selection. Worker nodes are capped at 12, ledger blocks at 8 and refusal bars at 5; the linked panels retain the complete bounded records.</p>
-            <div id="scene-targets" class="scene-targets" role="group" aria-label="Selectable scene objects"></div>
-          </details>
-          <figcaption class="scene-figcaption">
-            <p id="scene-readout" role="status">Connecting to telemetry…</p>
-            <p class="note">Every data object opens process-local evidence and a working link to its detailed panel. Shells follow the verified Prime, Region and Zone frontier; satellites brighten with ready lane templates; pulses reflect aggregate accepted and rejected counter deltas only. Peer dots are anonymous and capped at 24. Signal towers use independent scales. No peer topology, per-share network trace, chain inclusion or payout is depicted.</p>
-          </figcaption>
-        </figure>
-        <div class="circuit-track" id="circuit-track">
-          <svg class="circuit-flow" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true"><path class="flow-base" d="M45 20 H1155"></path><path class="flow-pulse" d="M45 20 H1155"></path></svg>
-          <div class="circuit-node" id="circuit-node-peers"><span class="node-index">01</span><i aria-hidden="true"></i><strong>Public peers</strong><p id="circuit-peers">—</p></div>
-          <div class="circuit-node" id="circuit-node-frontier"><span class="node-index">02</span><i aria-hidden="true"></i><strong>Frontier</strong><p id="circuit-frontier">—</p></div>
-          <div class="circuit-node" id="circuit-node-templates"><span class="node-index">03</span><i aria-hidden="true"></i><strong>Templates</strong><p id="circuit-templates">—</p></div>
-          <div class="circuit-node" id="circuit-node-issuance"><span class="node-index">04</span><i aria-hidden="true"></i><strong>Issuance</strong><p id="circuit-issuance">—</p></div>
-          <div class="circuit-node" id="circuit-node-workers"><span class="node-index">05</span><i aria-hidden="true"></i><strong>Workers</strong><p id="circuit-workers">—</p></div>
-          <div class="circuit-node" id="circuit-node-publication"><span class="node-index">06</span><i aria-hidden="true"></i><strong>Handoff</strong><p id="circuit-publication">—</p></div>
-        </div>
-        <div class="circuit-caption"><span>DISCOVER</span><span>VERIFY</span><span>AUTHORIZE</span><span>MEASURE</span><span>PUBLISH</span></div>
-        <p class="note">The circuit above is the complete 2D fallback. Each stage is a local observation, not a claim of chain inclusion or wallet payment. Mining remains fenced when its issuance or local-credit guards are closed.</p>
-      </section>
+      <nav class="hierarchy" aria-label="Verified frontier">
+        <button type="button" data-scene-kind="frontier" data-scene-index="0">
+          <span class="hierarchy-mark prime-mark"></span><span>Prime<small id="height-prime">—</small></span><span class="target-arrow" aria-hidden="true">↗</span>
+        </button>
+        <button type="button" data-scene-kind="frontier" data-scene-index="1">
+          <span class="hierarchy-mark region-mark"></span><span>Region<small id="height-region">—</small></span><span class="target-arrow" aria-hidden="true">↗</span>
+        </button>
+        <button type="button" data-scene-kind="frontier" data-scene-index="2">
+          <span class="hierarchy-mark zone-mark"></span><span>Zone<small id="height-zone">—</small></span><span class="target-arrow" aria-hidden="true">↗</span>
+        </button>
+      </nav>
 
-      <section id="rejections" class="panel rejection-panel" aria-labelledby="rejection-title">
-        <div class="section-head">
-          <div><p class="section-index">DIAGNOSTIC / REFUSALS</p><h2 id="rejection-title">Why shares miss</h2></div>
-          <p id="rejection-total">—</p>
-        </div>
-        <div id="rejection-reasons" class="reason-list"></div>
-        <p class="note">Counts are process-local and retain their authorization predicates. Lowering this number by accepting unauthorized work would be a failure, not an optimization.</p>
+      <div class="scene-controls" id="scene-controls" aria-label="View controls">
+        <button type="button" id="scene-rotate" aria-pressed="false" title="Automatic rotation"><span aria-hidden="true">⟳</span> Orbit</button>
+        <button type="button" id="scene-reset" title="Reset camera"><span aria-hidden="true">⌖</span> Reset</button>
+        <button type="button" id="scene-motion" aria-pressed="true" title="Telemetry motion">Motion</button>
+        <button type="button" id="scene-expand" title="Full screen"><span aria-hidden="true">⛶</span><span class="sr-only">Full screen</span></button>
+        <button type="button" id="scene-mode" aria-pressed="false">2D view</button>
+        <label class="quality-label"><span class="sr-only">Rendering quality</span><select id="scene-quality"><option value="low">Low</option><option value="balanced" selected>Balanced</option><option value="high">High</option></select></label>
+      </div>
+
+      <div class="lanes" aria-label="Mining lanes">
+        <button type="button" class="lane sha" data-scene-kind="lane" data-scene-index="0"><i aria-hidden="true"></i><span>SHA-BCH<small id="lane-0">Awaiting telemetry</small></span></button>
+        <button type="button" class="lane scrypt" data-scene-kind="lane" data-scene-index="1"><i aria-hidden="true"></i><span>Scrypt<small id="lane-1">Awaiting telemetry</small></span></button>
+        <button type="button" class="lane kawpow" data-scene-kind="lane" data-scene-index="2"><i aria-hidden="true"></i><span>KawPoW<small id="lane-2">Awaiting telemetry</small></span></button>
+      </div>
+      <section id="scene-targets" class="object-browser" aria-label="Telemetry objects" hidden></section>
+      <section id="scene-inspector" class="scene-inspector" aria-labelledby="scene-inspector-title" hidden>
+        <div class="inspector-head"><h2 id="scene-inspector-title" aria-live="polite">Inspection</h2><button id="scene-dismiss" type="button" aria-label="Dismiss inspection">×</button></div>
+        <dl id="scene-inspector-details"></dl>
+        <div id="scene-related" class="related" aria-label="Related objects"></div>
       </section>
     </div>
-
-    <section id="workers-panel" class="panel workers-panel" aria-labelledby="workers-title">
-      <div class="section-head">
-        <div><p class="section-index">02 / FLEET</p><h2 id="workers-title">Connected workers</h2></div>
-        <p id="worker-count"></p>
-      </div>
-      <div class="endpoints" id="endpoints" aria-label="Stratum endpoints"></div>
-      <div id="workers"></div>
-      <details id="historical-panel" class="historical" hidden>
-        <summary>Disconnected payout identities <span id="historical-count"></span></summary>
-        <p>Retained process-local decisions and workshare attribution for disconnected identities. No current hashrate or difficulty is reported.</p>
-        <div id="historical-workers"></div>
-      </details>
-    </section>
-
-    <section id="trends" class="panel trends-panel" aria-labelledby="trends-title">
-      <div class="section-head">
-        <div><p class="section-index">03 / SIGNAL</p><h2 id="trends-title">The last ten minutes</h2></div>
-        <p>120 samples · algorithm rates remain separate</p>
-      </div>
-      <div class="charts">
-        <div class="chart-block chart-wide"><label for="sha-chart">Estimated SHA-BCH <span id="sha-chart-value">TH/s</span></label><canvas id="sha-chart" role="img" aria-label="SHA-BCH estimated TH/s"></canvas></div>
-        <div class="chart-block"><label for="scrypt-chart">Estimated Scrypt <span id="scrypt-chart-value">GH/s</span></label><canvas id="scrypt-chart" role="img" aria-label="Scrypt estimated GH/s"></canvas></div>
-        <div class="chart-block"><label for="kawpow-chart">Estimated KawPoW <span id="kawpow-chart-value">MH/s</span></label><canvas id="kawpow-chart" role="img" aria-label="KawPoW estimated MH/s"></canvas></div>
-        <div class="chart-block chart-wide"><label for="shares-chart">Local share decisions <span>per sample</span></label><canvas id="shares-chart" role="img" aria-label="Local share decisions per sample"></canvas><p><span class="legend accepted">Accepted</span><span class="legend rejected">Rejected</span></p></div>
-        <div class="chart-block chart-wide"><label for="memory-chart">Resident memory <span id="memory-chart-value">MiB</span></label><canvas id="memory-chart" role="img" aria-label="Resident memory trend"></canvas><p id="memory-trend"></p></div>
-        <div class="chart-caption"><label>Telemetry scope</label><p>All charts and decision counters are local to this process. Estimated rates are never added across algorithms.</p><p class="rates-caption">Current fleet estimate: <strong id="sha-rate">—</strong> SHA-BCH · <strong id="scrypt-rate">—</strong> Scrypt · <strong id="kawpow-rate">—</strong> KawPoW</p></div>
-      </div>
-    </section>
-
-    <section id="publication-panel" class="panel" aria-labelledby="publication-title">
-      <div class="section-head">
-        <div><p class="section-index">04 / HANDOFF</p><h2 id="publication-title">Workshare publication</h2></div>
-        <p id="publication-mode"></p>
-      </div>
-      <div class="scroll"><table class="responsive-table publication-table">
-        <thead><tr><th scope="col">Algorithm</th><th scope="col">Qualified</th><th scope="col">Attempts</th><th scope="col">Published</th><th scope="col">Withheld</th><th scope="col">Full-block class</th></tr></thead>
-        <tbody id="publication"></tbody>
-      </table></div>
-      <p id="other-publication"></p>
-      <p class="note">Successful local P2P publication does not guarantee network inclusion or payment. Confirm rewards independently through your wallet. The <a href="https://explorer.qu.ai/" target="_blank" rel="noopener noreferrer">Quai explorer ↗</a> is an external reference, not mining authority.</p>
-    </section>
-
-    <section id="activity-panel" class="panel activity-panel" aria-labelledby="activity-title">
-      <div class="section-head">
-        <div><p class="section-index">05 / LEDGER</p><h2 id="activity-title">Recent workshares</h2></div>
-        <p>Latest 128 ordinary candidates</p>
-      </div>
-      <div class="activity-filters" aria-label="Workshare filters">
-        <label class="search-control" for="activity-search"><span>Search evidence</span><input id="activity-search" type="search" placeholder="Worker, payout or identifier" autocomplete="off" spellcheck="false"></label>
-        <label for="activity-lane"><span>Algorithm</span><select id="activity-lane"><option value="all">All lanes</option><option value="SHA_BCH">SHA-BCH</option><option value="Scrypt">Scrypt</option><option value="Kawpow">KawPoW</option></select></label>
-        <label for="activity-outcome"><span>Publication</span><select id="activity-outcome"><option value="all">All outcomes</option><option value="published">Published</option><option value="unpublished">Not published</option></select></label>
-        <p id="activity-filter-count" aria-live="polite"></p>
-      </div>
-      <div class="scroll"><table class="responsive-table activity-table"><thead>
-        <tr><th scope="col">Found</th><th scope="col">Worker</th><th scope="col">Algorithm</th><th scope="col" class="payout-cell">Payout</th><th scope="col">Proof difficulty</th><th scope="col" class="identifier-cell">Workshare</th><th scope="col">Publication</th></tr>
-      </thead><tbody id="activity"></tbody></table></div>
-      <button class="secondary-control activity-toggle" id="activity-toggle" type="button" hidden>Show older workshares</button>
-      <p id="activity-note"></p>
-    </section>
-
-    <footer class="footer"><span>Read-only local management · no wallet or process controls</span><a href="https://github.com/thecrackofdan/quai-public-miner" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a></footer>
   </main>
+  <footer class="telemetry-footer">
+    <div><i aria-hidden="true"></i><span id="scene-readout">Connecting to telemetry…</span></div>
+    <div class="footer-actions">
+      <button id="scene-objects" type="button" aria-expanded="false" aria-controls="scene-targets">Objects</button>
+      <button id="refresh-button" type="button">Refresh</button>
+    </div>
+  </footer>
 </body>
 </html>

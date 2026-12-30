@@ -1,9 +1,58 @@
 # Dashboard, publication evidence and private mobile access
 
-The embedded dashboard is an original compact, responsive design using
-local HTML, CSS and JavaScript. It does not load external libraries or
-explorer data. It samples one immutable read-only telemetry snapshot every
-five seconds and retains 120 observations.
+The embedded dashboard opens into an interactive 3D view of the miner.
+The persistent top bar shows gross rejections (rejected / submitted),
+native peer count, process uptime, mining readiness and publication mode.
+Prime is the central core, Region the intermediate rings, and Zone the
+outer lattice. Gold identifies SHA-BCH, cyan identifies Scrypt, and violet
+identifies KawPoW. The surrounding peer dots represent a capped aggregate
+of up to 24 native connections. Their positions are illustrative.
+
+Select a scene object or use the frontier buttons, lane buttons or
+**Objects** browser to open its inspection panel. Click the gross rejection
+metric to see the full reason breakdown. Lane inspection links to connected
+workers and recorded workshare handoffs. The scene displays up to 12
+worker objects, and the object browser and lane inspectors list the
+connected workers from the current snapshot. Close the inspector with
+its dismiss button or Escape.
+
+Drag to orbit, scroll or pinch to zoom, or use the canvas arrow keys
+and plus/minus. Keys 1, 2 and 3 focus Prime, Region and Zone, and Home
+resets the camera. Use **Orbit** for automatic rotation, **Motion** for
+camera transitions and telemetry pulses, and the fullscreen button to
+expand the scene. **2D view** gives keyboard and touch access to the
+same telemetry inspectors and opens automatically if WebGL is unavailable
+or loses its context.
+
+The scene and text subscribe to one same-origin GET to
+`/api/v1/telemetry` roughly every five seconds. The miner retains 120
+observations. A connection failure marks the last snapshot as stale and
+freezes reported uptime and motion. Startup, fresh bootstrap and
+verification fencing use the reported process status and issuance readiness.
+An explicit shutdown status can be displayed. The current miner closes
+its management listener during teardown, so ordinary shutdown appears
+as a telemetry disconnect once the endpoint stops responding.
+
+Share pulses use positive deltas from the process's accepted and rejected
+counters. Handoff pulses require newly observed published records with
+serialized workshare identities. The view establishes a fresh baseline
+after a process reset or break in telemetry and suppresses historical
+pulses on initial load. Per-lane rates are estimates from process telemetry.
+
+## Rendering presets and build
+
+Balanced is the default. Low caps pixel ratio at 1 and targets 24 FPS on
+desktop or 20 on mobile. Balanced caps at 1.5 / 1.25 DPR and targets
+45 / 30 FPS. High caps at 2 / 1.5 DPR and targets 60 / 45 FPS. These
+are ceilings during motion. With automatic orbit off, the scene redraws
+on telemetry, interaction, or resize, and parks between updates. A hidden
+document, offscreen canvas or 2D view suspends rendering. The OS
+reduced-motion preference disables animation by default.
+
+Run `npm ci`, `npm test` and `npm run build` in
+`internal/dashboard/scene`. The lockfile pins Three.js and esbuild.
+Go embeds the generated `internal/dashboard/web/scene.js`; the pinned
+bundle and its source belong in the corresponding-source release.
 
 Worker identity is the validated payout bytes, alias and algorithm, not
 the alias alone. The active table uses authorized addresses and actual

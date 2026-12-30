@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  aggregateTotals, createPulseEngine, clampDpr, defaultMotionEnabled,
+  aggregateTotals, createPulseEngine, createSceneTelemetry, clampDpr, defaultMotionEnabled,
   parseCssColor, formatSceneReadout, createCircuitScene, PULSE_LIMIT, PEER_DOT_LIMIT,
   describeTarget, targetCatalog, refusalRows, signalRows,
   WORKER_NODE_LIMIT, LEDGER_BLOCK_LIMIT, REFUSAL_BAR_LIMIT,
@@ -115,7 +115,7 @@ test('scene falls back without WebGL and renders with one', () => {
   scene.applyPalette(null);
   scene.resetCamera();
   scene.resize(640, 360, 3, false);
-  assert.equal(renderer.calls.pixelRatio, 2); // DPR capped for desktop
+  assert.equal(renderer.calls.pixelRatio, 1.5); // Balanced default
   assert.deepEqual(renderer.calls.size, { width: 640, height: 360 });
   scene.setMotion(true);
   assert.equal(scene.motionEnabled, true);
@@ -158,14 +158,14 @@ test('interactive targets expose exact telemetry and useful destinations', () =>
 
 test('catalog and object pools remain bounded at maximum retained input', () => {
   const data = {
-    workers: Array.from({ length: 40 }, (_, index) => ({ name: `worker-${index}`, algorithm: 'scrypt', shares: {} })),
+    workers: Array.from({ length: 40 }, (_, index) => ({ name: `worker-${index}`, algorithm: 'scrypt', connection_status: 'connected', shares: {} })),
     activity: Array.from({ length: 40 }, (_, index) => ({ worker: `worker-${index}`, algorithm: 'Scrypt' })),
     totals: { scrypt: { rejected_by_reason: Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`reason_${index}`, index + 1])) } },
   };
   const catalog = targetCatalog(data);
   assert.equal(catalog.filter(target => target.kind === 'worker').length, WORKER_NODE_LIMIT);
   assert.equal(catalog.filter(target => target.kind === 'ledger').length, LEDGER_BLOCK_LIMIT);
-  assert.equal(catalog.filter(target => target.kind === 'refusal').length, REFUSAL_BAR_LIMIT);
+  assert.equal(catalog.filter(target => target.kind === 'refusal' && target.index >= 0).length, REFUSAL_BAR_LIMIT);
   const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: fakeRenderer, reducedMotion: true });
   scene.renderState(data);
   assert.equal(scene.metrics().interactiveCount, 3 + 1 + 3 + WORKER_NODE_LIMIT + LEDGER_BLOCK_LIMIT + REFUSAL_BAR_LIMIT + 5 + 3);
@@ -200,7 +200,44 @@ test('pause and reduced motion suppress aggregate pulse animation', () => {
   reduced.setMotion(false);
   assert.equal(reduced.metrics().pulses, 0);
   reduced.resize(390, 540, 3, true);
-  assert.equal(reduced.metrics().pixelRatio, 1.5);
+  assert.equal(reduced.metrics().pixelRatio, 1.25);
   assert.equal(reduced.metrics().frameCap, 30);
   reduced.destroy();
+});
+
+test('handoffs and counter deltas ignore initial records, reconnects and resets', () => {
+  const update = createSceneTelemetry();
+  const record = (workshare, outcome = 'published') => ({ algorithm: 'SHA_BCH', outcome, workshare });
+  const send = (uptime, accepted, activity, state = 'online', pid = 4) =>
+    update({ state, data: { process_id: pid, uptime_seconds: uptime, totals: { sha256: { accepted, rejected: 1 } }, activity } });
+  assert.deepEqual(send(5, 10, [record('old')]), { delta: null, handoffs: [] });
+  assert.deepEqual(send(10, 12, [record('new'), record('old'), record('ignored', 'withheld')]),
+    { delta: { accepted: 2, rejected: 0 }, handoffs: [0] });
+  assert.deepEqual(send(15, 12, [record('new')]), { delta: null, handoffs: [] });
+  assert.deepEqual(send(15, 12, [record('new')], 'offline'), {});
+  assert.deepEqual(send(25, 16, [record('offline')]), { delta: null, handoffs: [] });
+  assert.deepEqual(send(1, 2, [record('restart')], 'online', 5), { delta: null, handoffs: [] });
+});
+
+test('quality presets, suspended scheduling and disposal are explicit', () => {
+  let disposed = 0;
+  const instance = fakeRenderer();
+  instance.dispose = () => { disposed++; };
+  const scene = createCircuitScene({ canvas: fakeCanvas(), makeRenderer: () => instance });
+  scene.resize(390, 540, 3, true);
+  scene.setQuality('low');
+  assert.equal(scene.metrics().frameCap, 20);
+  assert.equal(scene.metrics().pixelRatio, 1);
+  scene.setQuality('high');
+  assert.equal(scene.metrics().frameCap, 45);
+  assert.equal(scene.metrics().pixelRatio, 1.5);
+  scene.setVisible(false);
+  scene.renderState({peer_count: 23});
+  scene.handoff([0]);
+  assert.equal(scene.metrics().scheduled, false);
+  assert.equal(scene.metrics().handoffs, 0);
+  scene.destroy();
+  scene.destroy();
+  assert.equal(disposed, 1);
+  assert.equal(scene.metrics().disposed, true);
 });

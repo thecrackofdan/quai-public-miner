@@ -65,6 +65,42 @@ export function createPulseEngine(limit = PULSE_LIMIT) {
   };
 }
 
+// Re-baseline after a transport gap, process restart or a counter reset.
+// A handoff is an observed published record with a serialized identity.
+export function createSceneTelemetry() {
+  let previous = null;
+  const shares = createPulseEngine();
+  return payload => {
+    const data = payload?.data;
+    if (payload?.state !== 'online' || !data || ['shutdown', 'shutting_down'].includes(data.status)) {
+      previous = null;
+      return {};
+    }
+    const totals = aggregateTotals(data.totals);
+    const published = new Map();
+    for (const record of data.activity || []) {
+      if (record.outcome !== 'published' || !record.workshare) continue;
+      const lane = LANES.findIndex(entry => entry.wire === record.algorithm);
+      if (lane < 0) continue;
+      published.set(record.workshare, lane);
+    }
+    const sameProcess = previous && data.process_id === previous.pid
+      && data.uptime_seconds >= previous.uptime
+      && totals.accepted >= previous.totals.accepted && totals.rejected >= previous.totals.rejected;
+    const delta = shares.update(data.totals);
+    const handoffs = sameProcess
+      ? [...new Set([...published].filter(([identity]) => !previous.published.has(identity)).map(([, lane]) => lane))]
+      : [];
+    previous = { pid: data.process_id, uptime: data.uptime_seconds, totals, published };
+    return { delta: sameProcess ? delta : null, handoffs };
+  };
+}
+
+export function connectedWorkers(data) {
+  return (data?.workers || []).map((worker, index) => ({ worker, index }))
+    .filter(({ worker }) => worker.connection_status === 'connected');
+}
+
 const frontierValue = value => Number.isFinite(value) ? integer.format(value) : '—';
 
 export function formatSceneReadout(data, state) {
@@ -191,7 +227,7 @@ export function describeTarget(data, target, state = 'online') {
         detail('Submitted / accepted / rejected', `${count(shares.submitted)} / ${count(shares.accepted)} / ${count(shares.rejected)}`),
         detail('Qualified / published', `${count(worker.ordinary_qualified)} / ${count(worker.published)}`),
         detail('Last accepted', worker.last_accepted ? new Date(worker.last_accepted).toLocaleString() : '—'),
-        detail('Payout', worker.payout_address ? `${shortHash(worker.payout_address)} · ${worker.payout_ledger || 'Unknown ledger'}` : 'Not reported'),
+        detail('Payout', worker.payout_address ? `${worker.payout_address} · ${worker.payout_ledger || 'Unknown ledger'}` : 'Not reported'),
       ],
     };
   }
@@ -227,14 +263,27 @@ export function describeTarget(data, target, state = 'online') {
         detail('Algorithm', row.algorithm || '—'),
         detail('Proof difficulty', row.proof_difficulty ? precise.format(row.proof_difficulty) : '—'),
         detail('Publication', row.outcome || '—'),
-        detail('Workshare', shortHash(row.workshare)),
-        detail('Proof identity', shortHash(row.proof)),
+        detail('Workshare', row.workshare),
+        detail('Proof identity', row.proof),
         detail('Evidence limit', 'Publication and local acceptance are not chain inclusion or payment.'),
       ],
     };
   }
   if (target.kind === 'refusal') {
     const rows = refusalRows(data.totals);
+    if (target.index === -1) {
+      const totals = Object.values(data.totals || {});
+      const sum = key => totals.reduce((total, entry) => total + safeNumber(entry[key]), 0);
+      const rejected = sum('rejected');
+      const submitted = sum('submitted');
+      return {
+        title: 'Gross rejection', section: 'rejections',
+        details: [detail('Rejected / submitted', `${count(rejected)} / ${count(submitted)}`),
+          detail('Gross rejection', formatPercent(rejected, submitted)),
+          ...rows.map(row => detail(row.reason.replaceAll('_', ' '), `${count(row.count)} · ${formatPercent(row.count, rejected)} of refusals`)),
+          detail('Snapshot', stale)],
+      };
+    }
     const row = rows[target.index];
     if (!row) return { title: 'No retained refusals', section: 'rejections', details: [detail('Reason detail', 'No positive refusal-reason count is present.')] };
     return {
@@ -253,10 +302,11 @@ export function targetCatalog(data) {
     { kind: 'peers', index: 0, label: `Public peers (${count(data?.peer_count)})` },
   ];
   LANES.forEach((lane, index) => targets.push({ kind: 'lane', index, label: `${lane.name} lane` }));
-  (data?.workers || []).slice(0, WORKER_NODE_LIMIT).forEach((worker, index) => targets.push({ kind: 'worker', index, label: `Worker: ${worker.name || 'Default worker'}` }));
+  connectedWorkers(data).slice(0, WORKER_NODE_LIMIT).forEach(({ worker, index }) => targets.push({ kind: 'worker', index, label: `Worker: ${worker.name || 'Default worker'}` }));
   signalRows(data).forEach((row, index) => targets.push({ kind: 'signal', index, label: row.name }));
   LANES.forEach((lane, index) => targets.push({ kind: 'publication', index, label: `${lane.name} handoff` }));
   (data?.activity || []).slice(0, LEDGER_BLOCK_LIMIT).forEach((row, index) => targets.push({ kind: 'ledger', index, label: `Ledger: ${row.worker || 'Unknown worker'} · ${row.algorithm || '—'}` }));
+  targets.push({ kind: 'refusal', index: -1, label: 'Gross rejection and reasons' });
   refusalRows(data?.totals).slice(0, REFUSAL_BAR_LIMIT).forEach((row, index) => targets.push({ kind: 'refusal', index, label: `Refusal: ${row.reason.replaceAll('_', ' ')}` }));
   return targets;
 }

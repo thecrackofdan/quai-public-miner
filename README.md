@@ -146,7 +146,7 @@ proofs and local publication statuses. It contains no wallet key, private
 identity, management actions or speculative reward estimates. A successful
 local publication is displayed as Published, not confirmed inclusion.
 
-![Synthetic desktop dashboard preview](docs/screenshots/dashboard-desktop.png)
+[Historical beta.2 desktop preview (synthetic telemetry)](docs/screenshots/dashboard-desktop.png)
 
 See [dashboard and secure mobile access](docs/DASHBOARD.md),
 [operations](docs/OPERATIONS.md), [verification model](docs/VERIFICATION.md)
@@ -204,5 +204,5 @@ Independent project based on [go-quai v0.57.1](https://github.com/dominant-strat
 [GPLv3](LICENSE), upstream notices, [file provenance](SOURCE-PROVENANCE.tsv)
 and pinned dependencies accompany the corresponding source distribution.
 
-[Mobile dashboard preview](docs/screenshots/dashboard-mobile.png) · Synthetic
+[Historical beta.2 mobile preview](docs/screenshots/dashboard-mobile.png) · Synthetic
 data only, not a hardware qualification result.
