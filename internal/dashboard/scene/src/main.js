@@ -1,12 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Bundled as a classic same-origin script after the shared telemetry adapter.
-import { createSceneTelemetry, describeTarget, targetCatalog, connectedWorkers, formatRate, LANES } from './model.js';
+import { createSceneTelemetry, describeTarget, targetCatalog, connectedWorkers, formatRate, presentationSnapshot, LANES } from './model.js';
 import { createCircuitScene } from './scene.js';
 
 export * from './model.js';
 export { createCircuitScene, clampDpr, defaultMotionEnabled, parseCssColor } from './scene.js';
 
 const paletteNames = ['--accent', '--line-strong', '--muted', '--mint', '--warn', '--subtle', '--series-sha', '--series-scrypt', '--series-kawpow'];
+const preferenceKey = 'quai-dashboard-display-v1';
+const profiles = ['low','balanced','high'];
+const speeds = [.5,1,1.5,2];
+
+export function loadDisplayPreferences(storage) {
+  let values;
+  try { values=JSON.parse(storage?.getItem(preferenceKey)) || {}; } catch { values={}; }
+  return {
+    quality: profiles.includes(values.quality) ? values.quality : 'balanced',
+    speed: speeds.includes(values.speed) ? values.speed : 1,
+    privacy: values.privacy === true,
+    labels: values.labels === true,
+    motion: values.motion !== false,
+    rotate: values.rotate === true,
+    flat: values.flat === true,
+    expanded: values.expanded !== false,
+  };
+}
+
 const pressed = (element, on) => element.setAttribute('aria-pressed', String(on));
 const fromButton = element => ({ kind: element.dataset.sceneKind, index: Number(element.dataset.sceneIndex) });
 const element = (tag, text, parent) => {
@@ -25,6 +44,23 @@ export function initDashboardScene(root, subscribe) {
   const inspectorTitle = find('scene-inspector-title');
   const inspectorDetails = find('scene-inspector-details');
   const relatedRoot = find('scene-related');
+  const navigation = find('scene-navigation');
+  const copyFeedback = find('scene-copy-feedback');
+  const privacyToggle = find('scene-privacy');
+  const privacyIndicator = find('privacy-indicator');
+  const speed = find('showcase-speed');
+  let storage;
+  try { storage=window.localStorage; } catch {}
+  const preferences=loadDisplayPreferences(storage);
+  const save = () => { try { storage?.setItem(preferenceKey,JSON.stringify(preferences)); } catch {} };
+  const applyPrivacy = () => {
+    pressed(privacyToggle,preferences.privacy);
+    privacyIndicator.hidden=!preferences.privacy;
+  };
+  let viewData = null;
+  let copyEpoch = 0;
+  navigation.open=preferences.expanded;
+  speed.value=String(preferences.speed);
   const dismiss = find('scene-dismiss');
   const browser = find('scene-targets');
   const objects = find('scene-objects');
@@ -41,7 +77,7 @@ export function initDashboardScene(root, subscribe) {
   const showcaseButton = find('scene-showcase');
   const exitShowcase = find('showcase-exit');
   const labels = new Map();
-  let labelPreference = false;
+  let labelPreference = preferences.labels;
   let showcasing = false;
   let pendingSelection = null;
   const staticTargets = [...document.querySelectorAll('[data-scene-kind]')];
@@ -62,8 +98,10 @@ export function initDashboardScene(root, subscribe) {
   let visible = true;
   let flat = false;
   let unavailable = false;
-  let motionAllowed = !reduced.matches;
-  let rotation = false;
+  let motionAllowed = !reduced.matches && preferences.motion;
+  let rotation = preferences.rotate;
+  quality.value=preferences.quality;
+  applyPrivacy();
   let destroyed = false;
   let browserOpen = false;
   let browserSignature = '';
@@ -72,7 +110,7 @@ export function initDashboardScene(root, subscribe) {
   const nextTelemetry = createSceneTelemetry();
 
   const scene = createCircuitScene({
-    canvas,palette,reducedMotion:reduced.matches,onSelect:setTarget,onProject:displayLabels,
+    canvas,palette,reducedMotion:reduced.matches,initialQuality:preferences.quality,onSelect:setTarget,onProject:displayLabels,
   });
   const sceneReady = scene.ok;
 
@@ -102,9 +140,11 @@ export function initDashboardScene(root, subscribe) {
         labels.set(anchor.index,label);
       }
       label.card.dataset.lane=LANES[anchor.lane].color;
-      const name=anchor.worker.name || 'Default worker';
+      const worker=viewData?.workers?.[anchor.index];
+      if (!worker) continue;
+      const name=worker.name || 'Default worker';
       const readiness=anchor.stale ? 'Stale' : anchor.ready ? 'Lane ready' : 'Lane waiting';
-      const rate=formatRate(anchor.worker.estimated_hashes_per_second);
+      const rate=preferences.privacy ? 'Rate hidden' : formatRate(worker.estimated_hashes_per_second);
       if (label.name.textContent !== name) label.name.textContent=name;
       if (label.rate.textContent !== rate) label.rate.textContent=rate;
       if (label.readiness.textContent !== readiness) label.readiness.textContent=readiness;
@@ -177,11 +217,16 @@ export function initDashboardScene(root, subscribe) {
     for (const control of [motion, rotate, reset, quality.parentElement]) control.hidden = flat;
     expand.hidden = !root.requestFullscreen;
     objects.hidden = flat;
-    display.hidden = flat;
+    display.hidden = false;
+    labelToggle.disabled=flat;
+    speed.disabled=flat;
+    showcaseButton.disabled=flat;
+    intro.disabled=flat || !motionAllowed;
     applyLabels();
     showBrowser(browserOpen);
     syncVisibility();
     resize();
+    if (!flat && target) scene.select(target);
   }
 
   function applyMotion() {
@@ -193,7 +238,7 @@ export function initDashboardScene(root, subscribe) {
     pressed(rotate, rotation && motionAllowed);
     rotate.disabled = !motionAllowed;
     motion.disabled = reduced.matches;
-    intro.disabled = !motionAllowed;
+    intro.disabled = flat || !motionAllowed;
   }
 
   function addTarget(parent, item) {
@@ -204,8 +249,8 @@ export function initDashboardScene(root, subscribe) {
   }
 
   function browserTargets() {
-    const targets = targetCatalog(data).filter(item => item.kind !== 'worker');
-    return targets.concat(connectedWorkers(data).map(({ worker, index }) => ({
+    const targets = targetCatalog(viewData).filter(item => item.kind !== 'worker');
+    return targets.concat(connectedWorkers(viewData).map(({ worker, index }) => ({
       kind: 'worker', index, label: `${worker.name || 'Default worker'} · ${LANES.find(lane => lane.stats === worker.algorithm)?.name || worker.algorithm}`,
     })));
   }
@@ -229,7 +274,7 @@ export function initDashboardScene(root, subscribe) {
     });
     if (!target) return;
 
-    const description = describeTarget(data, target, state);
+    const description = describeTarget(viewData, target, state);
     inspectorTitle.textContent = description.title;
     const signature = JSON.stringify(description.details);
     if (signature !== detailSignature) {
@@ -238,15 +283,32 @@ export function initDashboardScene(root, subscribe) {
       for (const field of description.details) {
         const wrapper = element('div', '', inspectorDetails);
         element('dt', field.label, wrapper);
-        element('dd', field.value, wrapper);
+        const value=element('dd', field.value, wrapper);
+        if (field.copy && !preferences.privacy) {
+          const button=element('button', 'Copy', value);
+          button.type='button';
+          button.className='copy-hash';
+          button.setAttribute('aria-label', `Copy ${field.label.toLowerCase()} hash`);
+          button.addEventListener('click',async () => {
+            if (preferences.privacy) return;
+            const epoch=copyEpoch;
+            let message='Copied hash';
+            try { await navigator.clipboard.writeText(field.value); }
+            catch { message='Clipboard unavailable. Select the hash to copy it manually.'; }
+            if (epoch !== copyEpoch || preferences.privacy || !button.isConnected) return;
+            copyFeedback.textContent=message;
+            copyFeedback.hidden=false;
+          });
+        }
       }
     }
     const related = target.kind === 'lane' ? [
       { kind: 'publication', index: target.index, label: 'Inspect recorded handoffs' },
-      ...connectedWorkers(data).filter(({ worker }) => worker.algorithm === LANES[target.index]?.stats)
+      ...connectedWorkers(viewData).filter(({ worker }) => worker.algorithm === LANES[target.index]?.stats)
         .map(({ worker, index }) => ({ kind: 'worker', index, label: worker.name || 'Default worker' })),
-    ] : target.kind === 'publication' ? targetCatalog(data).filter(item => item.kind === 'ledger' && data?.activity?.[item.index]?.algorithm === LANES[target.index]?.wire)
+    ] : target.kind === 'publication' ? targetCatalog(viewData).filter(item => item.kind === 'ledger' && data?.activity?.[item.index]?.algorithm === LANES[target.index]?.wire)
       : [];
+    navigation.hidden=!related.length;
     const nextRelatedSignature = JSON.stringify(related);
     if (nextRelatedSignature !== relatedSignature) {
       relatedSignature = nextRelatedSignature;
@@ -258,6 +320,9 @@ export function initDashboardScene(root, subscribe) {
   function setTarget(next) {
     if (showcasing && next) setShowcase(false);
     target = next;
+    copyEpoch++;
+    copyFeedback.hidden=true;
+    copyFeedback.textContent='';
     renderInspector();
   }
 
@@ -285,7 +350,31 @@ export function initDashboardScene(root, subscribe) {
   listen(relatedRoot, 'click', targetClick);
   listen(dismiss, 'click', () => clearSelection(true));
   listen(objects, 'click', () => showBrowser(!browserOpen));
-  listen(labelToggle, 'click', () => { labelPreference=!labelPreference; applyLabels(); });
+  listen(labelToggle, 'click', () => { labelPreference=!labelPreference; preferences.labels=labelPreference; save(); applyLabels(); });
+  listen(navigation, 'toggle', () => { preferences.expanded=navigation.open; save(); });
+  listen(speed, 'change', () => {
+    if (speeds.includes(Number(speed.value))) preferences.speed=Number(speed.value);
+    scene.setShowcaseSpeed?.(preferences.speed);
+    save();
+  });
+  listen(privacyToggle, 'click', () => {
+    preferences.privacy=!preferences.privacy;
+    viewData=presentationSnapshot(data,preferences.privacy);
+    save();
+    applyPrivacy();
+    copyEpoch++;
+    copyFeedback.textContent='';
+    copyFeedback.hidden=true;
+    inspectorTitle.textContent='';
+    inspectorDetails.replaceChildren();
+    relatedRoot.replaceChildren();
+    browser.replaceChildren();
+    browserSignature=relatedSignature=detailSignature='';
+    displayLabels([]);
+    applyLabels();
+    if (!browser.hidden) renderBrowser();
+    renderInspector();
+  });
   listen(intro, 'click', () => { display.open=false; canvas.focus({preventScroll:true}); scene.playIntro(); });
   listen(showcaseButton, 'click', () => setShowcase(true));
   listen(exitShowcase, 'click', () => {
@@ -299,12 +388,12 @@ export function initDashboardScene(root, subscribe) {
       exitShowcase.click();
     }
   }, true);
-  listen(mode, 'click', () => applyMode(!flat));
-  listen(motion, 'click', () => { motionAllowed = !motionAllowed; applyMotion(); });
-  listen(rotate, 'click', () => { rotation = !rotation; applyMotion(); });
+  listen(mode, 'click', () => { preferences.flat=!flat; save(); applyMode(preferences.flat); });
+  listen(motion, 'click', () => { preferences.motion=!motionAllowed; motionAllowed=preferences.motion; save(); applyMotion(); });
+  listen(rotate, 'click', () => { rotation = !rotation; preferences.rotate=rotation; save(); applyMotion(); });
   listen(reset, 'click', () => { clearSelection(); scene.resetCamera(); });
-  listen(quality, 'change', () => { scene.setQuality(quality.value); resize(); });
-  listen(reduced, 'change', event => { motionAllowed = !event.matches; applyMotion(); });
+  listen(quality, 'change', () => { preferences.quality=quality.value; save(); scene.setQuality(quality.value); resize(); });
+  listen(reduced, 'change', event => { motionAllowed = !event.matches && preferences.motion; applyMotion(); });
   listen(window, 'resize', resize);
   listen(document, 'visibilitychange', syncVisibility);
   listen(canvas, 'webglcontextlost', event => { event.preventDefault(); scene.destroy(); applyMode(true, true); });
@@ -333,6 +422,7 @@ export function initDashboardScene(root, subscribe) {
     const previousData = data;
     const previousState = state;
     data = payload?.data || null;
+    viewData=presentationSnapshot(data,preferences.privacy);
     state = payload?.state || 'waiting';
     receivedAt = payload?.receivedAt;
     const stale = state !== 'online' || ['shutdown', 'shutting_down'].includes(data?.status);
@@ -387,7 +477,8 @@ export function initDashboardScene(root, subscribe) {
     scene.destroy?.();
   }
   listen(window, 'pagehide', event => { if (!event.persisted) destroy(); });
-  applyMode(!sceneReady, !sceneReady);
+  scene.setShowcaseSpeed?.(preferences.speed);
+  applyMode(preferences.flat || !sceneReady, !sceneReady);
   applyMotion();
   return { scene, destroy };
 }

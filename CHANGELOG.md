@@ -11,6 +11,8 @@
   retain conflicting evidence and integrity failures for explicit review.
 - Include the one-second bounded share-settlement experiment with final guard
   reauthorization and the unchanged 250 ms socket-write deadline.
+- Add the Eclipse dashboard with three graphics profiles, Showcase, optional
+  worker labels, private presentation, local preferences and hash copying.
 - Add archived deep-outage recovery, checkpoint-failure and race coverage.
   Hardware-backed recovery, publication, rewards and endurance remain open.
 

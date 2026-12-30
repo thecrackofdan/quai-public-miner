@@ -175,7 +175,25 @@ export function signalRows(data) {
 const laneWorkers = (data, lane) => (data?.workers || []).filter(worker => worker.algorithm === lane.stats);
 const laneRate = (data, lane) => laneWorkers(data, lane).reduce((sum, worker) => sum + safeNumber(worker.estimated_hashes_per_second), 0);
 const publicationStats = (data, lane) => data?.publication?.[lane.wire] || {};
-const detail = (label, value) => ({ label, value: String(value ?? '—') });
+const detail = (label, value, copy = false) => ({ label, value: String(value ?? '—'), ...(copy && value && {copy: true}) });
+
+// Redact before rendering any visible or hidden DOM. The same-origin
+// telemetry endpoint and the renderer's event matching keep the raw data.
+export function presentationSnapshot(data, privateView) {
+  if (!data || !privateView) return data;
+  return {
+    ...data,
+    stratum_endpoints: LANES.map(() => 'Hidden in privacy mode'),
+    workers: (data.workers || []).map((worker, index) => ({
+      ...worker, name: `Worker ${index+1}`, payout_address: null, payout_ledger: null,
+      estimated_hashes_per_second: null, last_accepted: null, difficulty: null,
+    })),
+    historical_workers: [],
+    activity: (data.activity || []).map((item,index) => ({
+      ...item, worker: `Activity ${index+1}`, workshare: null, proof: null, time: null, proof_difficulty: null,
+    })),
+  };
+}
 
 export function describeTarget(data, target, state = 'online') {
   const stale = state !== 'online' ? 'Last received snapshot; telemetry is not currently live.' : 'Current process snapshot.';
@@ -269,8 +287,8 @@ export function describeTarget(data, target, state = 'online') {
         detail('Algorithm', row.algorithm || '—'),
         detail('Proof difficulty', row.proof_difficulty ? precise.format(row.proof_difficulty) : '—'),
         detail('Publication', row.outcome || '—'),
-        detail('Workshare', row.workshare),
-        detail('Proof identity', row.proof),
+        detail('Workshare', row.workshare, true),
+        detail('Proof identity', row.proof, true),
         detail('Evidence limit', 'Publication and local acceptance are not chain inclusion or payment.'),
       ],
     };

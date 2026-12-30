@@ -196,3 +196,10 @@ body[data-telemetry="offline"] .telemetry-footer i, body[data-telemetry="error"]
   .footer-actions { gap: 0 !important; }
   .scene-display summary, .footer-actions button { padding-inline: 5px; }
 }
+.context-navigation { border-top: 1px solid var(--line); margin-block-start: 8px; }
+.context-navigation summary { cursor: pointer; padding: 12px 0; font-size: .74rem; color: var(--accent); }
+.copy-hash { display: block; margin-top: 6px; padding-inline: 8px; min-height: 32px; border: 1px solid var(--line); border-radius: 4px; background: #111e2e; font-size: .68rem; }
+.copy-feedback { font-size: .68rem; color: var(--muted); }
+.showcase-speed { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 4px 7px; }
+.showcase-speed select { min-height: 37px; background: var(--surface); border: 1px solid var(--line); }
+#privacy-indicator { color: var(--mint); }

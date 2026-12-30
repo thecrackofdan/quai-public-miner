@@ -5,9 +5,9 @@ unrecoverable peer/witness exhaustion. It rediscovers public peers, independentl
 verifies a new anchor and frontier, persists the checkpoint before installation,
 and resumes mining only after a verified successor and fresh templates. The
 one-second bounded share-settlement experiment and its final authorization
-recheck are included. Focused recovery and race tests pass; laptop mining,
-long-outage recovery, rewards and endurance remain hardware qualification
-gates. Start with the [beta.5 laptop source procedure](docs/LAPTOP-BETA5.md).
+recheck are included. The Eclipse dashboard provides a live network scene and privacy controls.
+Start with the [beta.5 laptop runbook](docs/LAPTOP-BETA5.md) and see the
+[qualification record](docs/QUALIFICATION.md) for the evidence and its limits.
 
 A standalone ordinary-workshare miner for Colosseum Zone 0,0. Embedded Stratum
 serves SHA-BCH, Scrypt and KawPoW workers. The client connects to native stock
@@ -25,9 +25,9 @@ are not chain inclusion or wallet payment.
 Supported platform: Linux amd64, GNU libc 2.34 or later and Linux pidfd
 support for managed operation. Use the [beta.5 laptop runbook](docs/LAPTOP-BETA5.md)
 to verify the source and install without overwriting an earlier miner or
-sharing its runtime directory. Release assets and corresponding-source archives
-each have their own checksum manifest when published; this branch is a source
-prerelease, not a binary release.
+sharing its runtime directory. The release asset manifest covers the executable,
+source archive and offline module archive. The extracted source has its own
+per-file SHA-256 manifest.
 
 To build on Linux amd64 from the matching verified source with Go 1.24.4 and GCC:
 
@@ -146,7 +146,16 @@ proofs and local publication statuses. It contains no wallet key, private
 identity, management actions or speculative reward estimates. A successful
 local publication is displayed as Published, not confirmed inclusion.
 
-[Historical beta.2 desktop preview (synthetic telemetry)](docs/screenshots/dashboard-desktop.png)
+### Eclipse dashboard
+
+![Eclipse dashboard with labeled fixture data](docs/screenshots/eclipse-desktop.png)
+
+[Worker inspection](docs/screenshots/eclipse-worker-inspection.png) ·
+[Showcase mode](docs/screenshots/eclipse-showcase.png) ·
+[Mobile view](docs/screenshots/eclipse-mobile.png)
+
+These screenshots use synthetic telemetry fixtures. See the qualification record
+for observations from mining hardware.
 
 See [dashboard and secure mobile access](docs/DASHBOARD.md),
 [operations](docs/OPERATIONS.md), [verification model](docs/VERIFICATION.md)
@@ -203,6 +212,3 @@ Redact payout addresses and worker names if they could identify you.
 Independent project based on [go-quai v0.57.1](https://github.com/dominant-strategies/go-quai/tree/6561a9f89a027fb5b76fbe75ecf48ffe93c8370d).
 [GPLv3](LICENSE), upstream notices, [file provenance](SOURCE-PROVENANCE.tsv)
 and pinned dependencies accompany the corresponding source distribution.
-
-[Historical beta.2 mobile preview](docs/screenshots/dashboard-mobile.png) · Synthetic
-data only, not a hardware qualification result.

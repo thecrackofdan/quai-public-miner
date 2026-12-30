@@ -1,8 +1,9 @@
-# Quai Public Miner v0.1.0-beta.5 — source prerelease
+# Quai Public Miner v0.1.0-beta.5 — prerelease candidate
 
 A standalone Colosseum Zone 0,0 native public P2P ordinary-workshare miner for
 controlled laptop mining, long-outage recovery and endurance qualification.
-This branch publishes corresponding source and documentation, not a binary release.
+The candidate includes a reproducible Linux amd64 executable, matching source,
+pinned offline Go modules and SHA-256 manifests.
 
 ## Changes since beta.4
 
@@ -26,46 +27,40 @@ This branch publishes corresponding source and documentation, not a binary relea
   failures for explicit review. They are not retried until accepted.
 - Include the one-second bounded share-settlement experiment. Final authorization
   is rerun after settlement; the separate 250 ms socket-write deadline is unchanged.
-- The command-dashboard redesign remains a separate experiment and is not merged
-  into this beta.5 recovery branch.
+- Eclipse adds an immersive network scene, selectable mining stations,
+  accessible 2D mode and three graphics profiles. Showcase retains the
+  essential live statistics and offers an adjustable camera speed.
+- The dashboard offers persisted display preferences, a collapsible
+  contextual list, exact hash copying and an optional privacy view.
+  Privacy affects presentation. Local telemetry consumers still see the
+  original read-only snapshot.
 
-## Source qualification
+## Qualification and evidence
 
-The beta.5 implementation passed the following focused checks with Go 1.24.4 on
-Linux amd64:
+The release qualification record identifies the exact source and executable,
+tests, graphics measurements, inherited test dispositions and remaining
+hardware questions. The browser checks use labeled fixture telemetry. The
+archived deep-outage regression exercises fence-preserving recovery and resume
+using recorded stock fixtures.
 
-- `go test ./cmd/quai-public-miner -run '^TestBeta5' -count=1`
-- `go test -race ./cmd/quai-public-miner -run '^TestBeta5' -count=1`
-- `go test ./cmd/quai-public-miner -run '^(TestBeta5|TestAutomatic|TestBootstrap|TestPeer)' -count=1`
-- `go test ./stratum -run '^TestShareSettlement' -count=1`
+The operator reported a laptop run of about 112 hours, then a separate run
+exceeding 48 hours, with gross rejection rates around 1.5%. The available
+material does not tie both windows to the release executable, process
+identity, timestamped logs and submitted/rejected denominators. These
+observations are recorded separately from independently verified endurance.
 
-The archived deep-outage regression drives the production follower into bounded
-recovery exhaustion, performs fresh verified checkpoint installation, follows a
-new successor on the replacement window and returns to issuance-ready. Separate
-checks cover recovery classification, fresh frontier verification, old-template
-invalidation, checkpoint-before-install ordering, checkpoint-failure cleanup and
-review-marker preservation.
+A local GossipSub **Published** result records a successful handoff. Chain
+inclusion and wallet payment require separate evidence.
 
-A full inherited-suite pass is **not claimed**. During earlier beta.4 settlement
-qualification, `TestBeta3AdversarialSlowExactCandidate` also failed on the
-unmodified beta.4 base, and the broad bounded-recovery race run exceeded its
-ten-minute package timeout. That pre-existing issue is separate from the focused
-beta.5 results above and still requires independent resolution.
-
-## Hardware qualification and limits
-
-Laptop mining, actual long-outage public-network recovery, worker submissions,
-public workshare handoffs, network inclusion, wallet rewards and long-run
-endurance remain open. Archived verification and race tests are not hardware
-evidence. A local GossipSub `Published` result does not prove chain inclusion or
-payment.
+## Install and roll back
 
 Use Linux amd64 with GNU libc 2.34 or later and Linux pidfd support for managed
-operation. Follow the [beta.5 laptop source procedure](docs/LAPTOP-BETA5.md) to
-verify `SHA256SUMS`, build with the exact README command, install into a new
-`$HOME/quai-beta5-public-test` directory, and start through the normal
-`quai-public-miner start` path. Preserve previous incident directories and leave
-production infrastructure unchanged.
+operation. Verify the release assets and follow the
+[beta.5 laptop runbook](docs/LAPTOP-BETA5.md) to install into a new
+`$HOME/quai-beta5-public-test` directory. Keep prior runtimes and rollback
+assets together and leave production workers in place during initial checks.
+See the [dashboard guide](docs/DASHBOARD.md) for local or tunneled monitoring,
+privacy and Showcase.
 
 Fresh recovery never deletes the review-required marker, weakens checkpoint
 ownership, bypasses conflicting evidence, or accepts stale/unauthorized work to

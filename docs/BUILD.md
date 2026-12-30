@@ -10,23 +10,22 @@ cgo. The executable is dynamically linked and requires GNU libc 2.34 or
 later. Verify the published asset checksum before running the distributed
 binary. Compiler and linker versions may influence executable bytes.
 
-For an offline beta.5 build, the separately verified
-`quai-public-miner-v0.1.0-beta.4-go-modules.tar.gz` still contains the matching
-pinned module sources because `go.mod` and `go.sum` are unchanged. No beta.5
-binary or module release asset is implied by this source branch. Verify the
-beta.5 source tree's own manifest from its extracted root before building.
+Use the beta.5 Go modules asset for an offline build. Its bytes match the
+verified beta.4 Go modules archive because `go.mod` and `go.sum` are unchanged.
+From the extracted source, verify its own manifest before building. From the
+release asset directory, verify the separate asset manifest before extraction.
 
 ```bash
 sha256sum -c SHA256SUMS
 modules=$(mktemp -d)
-tar -xzf /path/to/quai-public-miner-v0.1.0-beta.4-go-modules.tar.gz -C "$modules"
+tar -xzf /path/to/quai-public-miner-v0.1.0-beta.5-go-modules.tar.gz -C "$modules"
 mkdir -p bin
 env GOMODCACHE="$modules/module-cache" GOPROXY="file://$modules/module-proxy" GOSUMDB=off \
   GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1 CC=gcc \
   go build -trimpath -buildvcs=false -mod=readonly -o bin/quai-public-miner ./cmd/quai-public-miner
 ```
 
-Offline extraction still checks module content against the committed `go.sum`.
+The offline build checks module content against the committed `go.sum`.
 `third-party-notices/INDEX.tsv` maps linked modules to their notices. Distribute
 the corresponding source, module-source archive, build instructions, license
 and notices with any distributed beta.5 executable.
@@ -50,6 +49,8 @@ The broader inherited suite can be invoked with:
 ```bash
 QUAI_BETA3_LOOPBACK_NOTIFY=1 go test -p 1 -timeout=20m ./cmd/quai-public-miner ./stratum -count=1
 go test -p 1 -race -timeout=30m ./cmd/quai-public-miner ./stratum -count=1
+QUAI_BETA3_LOOPBACK_NOTIFY=1 go test -timeout=30m ./... -count=1
+QUAI_BETA3_LOOPBACK_NOTIFY=1 go test -race -timeout=30m ./... -count=1
 ```
 
 The two opt-in `TestPublishedBeta2...` oracles are historical. Run them only

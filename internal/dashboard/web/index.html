@@ -27,7 +27,7 @@
       <small id="runtime-state">Awaiting telemetry</small>
     </div>
     <div class="datum status-datum">
-      <span class="label">Mining / publication</span>
+      <span class="label">Mining / publication<span id="privacy-indicator" hidden> · Private</span></span>
       <strong class="mining-state" data-tone="waiting"><i aria-hidden="true"></i><span id="mining-status" role="status">Startup</span></strong>
       <small id="publication-state">Publication awaiting telemetry</small>
     </div>
@@ -73,7 +73,11 @@
       <section id="scene-inspector" class="scene-inspector" aria-labelledby="scene-inspector-title" hidden>
         <div class="inspector-head"><h2 id="scene-inspector-title" aria-live="polite">Inspection</h2><button id="scene-dismiss" type="button" aria-label="Dismiss inspection">×</button></div>
         <dl id="scene-inspector-details"></dl>
-        <div id="scene-related" class="related" aria-label="Related objects"></div>
+        <details id="scene-navigation" class="context-navigation" open hidden>
+          <summary>Related objects</summary>
+          <div id="scene-related" class="related" aria-label="Related objects"></div>
+        </details>
+        <p id="scene-copy-feedback" class="copy-feedback" role="status" hidden></p>
       </section>
     </div>
   </main>
@@ -83,6 +87,10 @@
       <details id="scene-display" class="scene-display">
         <summary>Display</summary>
         <div class="display-actions">
+          <button type="button" id="scene-privacy" aria-pressed="false">Privacy mode</button>
+          <label class="showcase-speed">Showcase speed
+            <select id="showcase-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          </label>
           <button type="button" id="scene-labels" aria-pressed="false">Worker labels</button>
           <button type="button" id="scene-intro">Play cinematic entry</button>
           <button type="button" id="scene-showcase">Enter Showcase</button>

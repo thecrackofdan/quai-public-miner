@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregateTotals, createPulseEngine, createSceneTelemetry, clampDpr, defaultMotionEnabled,
+  loadDisplayPreferences, presentationSnapshot,
   parseCssColor, formatSceneReadout, createCircuitScene, PULSE_LIMIT, PEER_DOT_LIMIT,
   describeTarget, targetCatalog, refusalRows, signalRows,
   WORKER_NODE_LIMIT, LEDGER_BLOCK_LIMIT, REFUSAL_BAR_LIMIT,
@@ -296,4 +297,28 @@ test('per-lane packets need a positive accepted delta and stop under reduced mot
   scene.playIntro();
   assert.equal(scene.metrics().intro, false);
   scene.destroy();
+});
+
+test('streaming presentation removes identifying fields without mutating telemetry', () => {
+  const data = {
+    stratum_endpoints: ['192.0.2.5:3334'],
+    workers: [{ name: 'Private alias', payout_address: 'private payout', payout_ledger: 'Qi', estimated_hashes_per_second: 123, difficulty: 456, last_accepted: 'a timestamp' }],
+    historical_workers: [{ name: 'Private previous alias' }],
+    activity: [{ worker: 'Private alias', workshare: 'workshare hash', proof: 'proof hash', time: 'a timestamp', outcome: 'published' }],
+  };
+  const view = presentationSnapshot(data, true);
+  assert.equal(view.workers[0].name, 'Worker 1');
+  assert.equal(view.activity[0].outcome, 'published');
+  assert.doesNotMatch(JSON.stringify(view), /192\.0\.2\.5|Private|private payout|workshare hash|proof hash|a timestamp/);
+  assert.equal(data.workers[0].name, 'Private alias');
+  assert.equal(presentationSnapshot(data, false), data);
+  assert.equal(describeTarget(view, { kind: 'ledger', index: 0 }).details.some(detail => detail.copy), false);
+});
+
+test('display preferences validate persisted values and tolerate unavailable storage', () => {
+  const valid = loadDisplayPreferences({getItem: () => '{"privacy":true,"quality":"high","speed":1.5,"motion":false,"expanded":false}'});
+  assert.deepEqual([valid.privacy, valid.quality, valid.speed, valid.motion, valid.expanded], [true, 'high', 1.5, false, false]);
+  const invalid = loadDisplayPreferences({getItem: () => '{"privacy":"false","quality":"ultra","speed":50}'});
+  assert.deepEqual([invalid.privacy, invalid.quality, invalid.speed], [false, 'balanced', 1]);
+  assert.deepEqual(loadDisplayPreferences({getItem() { throw new Error('storage denied'); }}), loadDisplayPreferences());
 });

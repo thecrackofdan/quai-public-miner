@@ -1,12 +1,19 @@
-# Beta.5 qualification
+# Beta.5 qualification and provenance
 
-See [beta.5 release notes](../RELEASE-NOTES.md) for the focused fresh-bootstrap,
-checkpoint, follower-resume and race checks, the exact source qualification
-scope, and the remaining hardware, long-outage, publication, wallet and endurance
-gates. A full inherited-suite pass is not claimed. The entries below describe
-historical qualification for earlier builds and are not beta.5 hardware evidence.
+The operator reported an approximately 112-hour beta.5 laptop run followed by
+a separate run exceeding 48 hours, with gross rejection rates around 1.5%.
+The locally available material did not tie these windows to timestamped,
+continuous runtime logs, process identity, the exact executable digest and
+submitted/rejected denominators. Treat them as operator observations pending
+that reconciliation. The earlier local archives describe other qualification
+runs and incidents. The current laptop and production workers were left
+running.
 
-# Qualification and limits
+The candidate's [release notes](../RELEASE-NOTES.md) and accompanying
+qualification evidence distinguish executed release qualification from
+historical reports, fixture screenshots and operator observations.
+
+## Historical qualification and limits
 
 ## v0.1.0-beta.2 prerelease
 

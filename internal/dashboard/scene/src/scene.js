@@ -86,6 +86,7 @@ export function createCircuitScene(options = {}) {
   let focusing = false;
   let entry = null;
   let showcase = false;
+  let showcaseSpeed = 1;
   let workerLabels = false;
   const projected = new THREE.Vector3();
   const interactive = [];
@@ -121,6 +122,7 @@ export function createCircuitScene(options = {}) {
   let hoveredObject = null;
   const targetOf = object => object?.userData?.target || null;
   const updateSelection = () => {
+    network.highlightStation(selectedObject);
     canvas.style.cursor = hoveredObject ? 'pointer' : '';
   };
   const focus = (object, resetOrbit = false) => {
@@ -463,7 +465,7 @@ export function createCircuitScene(options = {}) {
       orbit.radius=CAMERA_DEFAULT.radius-(mobile ? 3.2 : 4.4)*(1-eased);
       if (progress>=1) entry=null;
     } else if (auto && !focusing) {
-      orbit.theta+=dt*(showcase ? .085 : .13);
+      orbit.theta+=dt*(showcase ? .085*showcaseSpeed : .13);
     }
     if (focusing) {
       const step = 1 - Math.exp(-dt * 10);
@@ -544,6 +546,7 @@ export function createCircuitScene(options = {}) {
       kick();
     },
     setShowcase(value) { showcase=Boolean(value); kick(); },
+    setShowcaseSpeed(value) { if (Number.isFinite(value)) showcaseSpeed=THREE.MathUtils.clamp(value,.5,2); },
     playIntro() {
       if (!motionEnabled || !active || destroyed) return;
       focusing=false;
@@ -586,7 +589,7 @@ export function createCircuitScene(options = {}) {
         handoffs: publicationGates.filter(gate => gate.marker.visible).length,
         quality, rotating, disposed: destroyed, cameraRadius: orbit.radius, cameraTheta: orbit.theta,
         phase: network.phase, atmosphere: network.atmosphere, frontierPulse: network.frontierPulse,
-        showcase, intro: Boolean(entry), workerLabels,
+        showcase, showcaseSpeed, stationHighlighted:network.stationHighlighted, intro: Boolean(entry), workerLabels,
         sharePackets: publicationGates.filter(lane=>lane.sharePacket.visible).length,
       };
     },

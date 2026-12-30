@@ -418,6 +418,13 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
   frontierPulse.rotation.copy(zoneTrack.rotation);
   frontierPulse.visible=false;
   scene.add(frontierPulse);
+  const selector = new THREE.Mesh(new THREE.RingGeometry(.60,.625,48),new THREE.MeshBasicMaterial({
+    color:0xe4faff,transparent:true,opacity:.94,depthWrite:false,side:THREE.DoubleSide,
+    blending:THREE.AdditiveBlending,
+  }));
+  selector.rotation.x=-Math.PI/2;
+  selector.visible=false;
+  scene.add(selector);
   let verificationAge = 1;
   let phase = 'startup';
   let qualityName = 'balanced';
@@ -425,6 +432,14 @@ export function createNetworkVisuals(scene, target, workerLimit, peerLimit) {
 
   return {
     core, lanes,
+    highlightStation(object) {
+      const kind=object?.userData.target?.kind;
+      selector.visible=Boolean(object?.visible && (kind==='worker' || kind==='lane' || kind==='publication'));
+      if (!selector.visible) return;
+      selector.position.copy(object.position).y-=.19;
+      selector.scale.setScalar(kind==='lane' ? 1.08 : .67);
+    },
+    get stationHighlighted() { return selector.visible; },
     setProfile(name) {
       qualityName=name;
       const low = name === 'low';

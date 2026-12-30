@@ -1,54 +1,45 @@
-# Omarchy laptop qualification — v0.1.0-beta.5 source prerelease
+# Omarchy laptop installation, monitoring and rollback — beta.5
 
-Use a new `$HOME/quai-beta5-public-test` directory. Preserve every earlier
-executable, identity, checkpoint, review marker, incident log and runtime
-directory. Keep production miners on their existing endpoints during source
-verification and initial startup. This procedure builds the published
-`experiment/beta5-fresh-bootstrap` source branch; it does not install a binary
-release or modify production infrastructure.
+Keep production miners on their existing endpoints while verifying the candidate.
+Preserve each earlier executable, identity, checkpoint, review marker, incident
+log and runtime directory. Use a new directory for the candidate and its state.
 
-## Verify and build
+## Verify the release assets and install
 
-The executable requires Linux on x86-64, GNU libc 2.34 or later, and kernel
-pidfd support for managed operation. Use Bash as the laptop user with Go 1.24.4,
-GCC, Git, curl, jq, ss and ip installed.
+The executable targets Linux amd64 with GNU libc 2.34 or later and requires
+Linux pidfd support for managed operation. Download the executable, corresponding
+source, module archive, documentation and release `SHA256SUMS` from the same
+approved beta.5 release. Set `QPM_ASSETS` to the directory containing those files.
 
 ```bash
 set -euo pipefail
 umask 077
+: "${QPM_ASSETS:?Set QPM_ASSETS to the beta.5 release asset directory}"
 test "$(uname -s)" = Linux
 test "$(uname -m)" = x86_64
 glibc=$(getconf GNU_LIBC_VERSION)
 [[ "$glibc" == glibc\ * ]]
 test "$(printf '%s\n' 2.34 "${glibc#glibc }" | sort -V | head -1)" = 2.34
-command -v git go gcc curl sha256sum jq ss ip
-test "$(go env GOVERSION)" = go1.24.4
+command -v curl sha256sum tar jq ss ip
+(cd "$QPM_ASSETS" && sha256sum -c SHA256SUMS)
 
 export QPM_ROOT="$HOME/quai-beta5-public-test"
 test ! -e "$QPM_ROOT"
 mkdir -m 700 "$QPM_ROOT"
 mkdir -m 700 "$QPM_ROOT/bin" "$QPM_ROOT/config" "$QPM_ROOT/state" \
-  "$QPM_ROOT/cache" "$QPM_ROOT/evidence"
-
-git clone --branch experiment/beta5-fresh-bootstrap --single-branch \
-  https://github.com/thecrackofdan/quai-public-miner.git "$QPM_ROOT/source"
-test "$(git -C "$QPM_ROOT/source" branch --show-current)" = experiment/beta5-fresh-bootstrap
-git -C "$QPM_ROOT/source" rev-parse HEAD
-cd "$QPM_ROOT/source"
-
-# Exact README source verification and build path.
-sha256sum -c SHA256SUMS
-mkdir -p bin
-env GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=1 CC=gcc \
-  go build -trimpath -buildvcs=false -mod=readonly -o bin/quai-public-miner ./cmd/quai-public-miner
-
-install -m 755 bin/quai-public-miner "$QPM_ROOT/bin/quai-public-miner"
+  "$QPM_ROOT/cache" "$QPM_ROOT/evidence" "$QPM_ROOT/source"
+tar -xzf "$QPM_ASSETS/quai-public-miner-v0.1.0-beta.5-source.tar.gz" \
+  --strip-components=1 -C "$QPM_ROOT/source"
+(cd "$QPM_ROOT/source" && sha256sum -c SHA256SUMS)
+install -m 755 "$QPM_ASSETS/quai-public-miner-linux-amd64" "$QPM_ROOT/bin/quai-public-miner"
 test "$("$QPM_ROOT/bin/quai-public-miner" -version)" = v0.1.0-beta.5
+sha256sum "$QPM_ROOT/bin/quai-public-miner"
 ```
 
-Every source manifest row must pass. Stop on any checksum, build or version
-failure. The branch head reported by `rev-parse` is the exact source identity to
-include in the qualification report.
+Record the source commit from the release notes and the executable digest.
+Follow [reproducible build instructions](BUILD.md) if you choose to rebuild
+from the corresponding source. Stop before installation or startup if any
+manifest, platform or version check fails.
 
 ## Configure an isolated runtime
 
@@ -146,3 +137,20 @@ Preserve the source commit, build output, logs, checkpoint, review marker and
 telemetry evidence. Sanitize payouts, worker identities, public/private IP
 addresses, peer IDs and authentication material before sharing. Do not run two
 writers against the same identity or checkpoint state.
+
+## Roll back a trial migration
+
+Keep the previous installation and its original configuration and runtime
+directories together. Move trial workers back to their saved earlier endpoints
+and verify they receive and submit valid work there. If you need to stop the
+trial client, do so only from its isolated beta.5 environment after those
+workers are restored. Preserve the beta.5 checkpoint, identity and review
+marker for investigation. Restart the previous binary only with the matching
+previous configuration and state, after confirming there is no other writer
+for that state. Never reuse the beta.5 directory as earlier-release state.
+
+For browser monitoring, open the loopback dashboard locally or through the
+documented authenticated SSH tunnel. Use **Display** to enable privacy while
+sharing the dashboard. For incident review, record timestamped telemetry and
+corresponding miner logs privately. Dashboard **Published** reports a
+local handoff.

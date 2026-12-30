@@ -39,6 +39,27 @@ serialized workshare identities. The view establishes a fresh baseline
 after a process reset or break in telemetry and suppresses historical
 pulses on initial load. Per-lane rates are estimates from process telemetry.
 
+### Display preferences
+
+Open **Display** to enable worker labels, privacy, the cinematic entry or
+Showcase. Showcase retains the compact statistics bar and offers camera
+speeds from 0.5× to 2×. Exit it with Escape or **Exit Showcase**.
+Quality, view mode, motion, automatic rotation, labels, privacy, navigation
+expansion and Showcase speed are stored in this browser. Showcase and the
+entry animation start by explicit action.
+
+The inspector outlines the selected station and offers a collapsible
+**Related objects** list. Open a lane, then its handoffs and an activity
+record to copy the exact workshare or proof hash. The clipboard requires
+browser permission and a local secure context. The visible hash remains
+selectable when direct copying is unavailable.
+
+Privacy mode redacts worker names, payout details, endpoint addresses, exact
+workshare and proof identifiers, and identifying per-worker details from
+the dashboard presentation. The read-only telemetry endpoint still serves
+its normal data to local tools. Privacy mode does not erase existing
+clipboard contents, hide other browser tabs, or redact exported telemetry.
+
 ## Rendering presets and build
 
 Balanced is the default. Low caps pixel ratio at 1 and targets 24 FPS on

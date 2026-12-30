@@ -1,4 +1,11 @@
-# Historical beta.2 dashboard previews
+# Dashboard screenshots
+
+The Eclipse desktop, worker inspection, Showcase and mobile screenshots use
+labeled synthetic telemetry from the qualification fixture. They demonstrate
+layout and controls. Hardware observations are recorded in the qualification
+report.
+
+## Historical beta.2 dashboard previews
 Captured locally from embedded dashboard assets using fabricated telemetry.
 The visible worker labels, addresses, metrics and frontier are synthetic,
 not hardware qualification evidence.
